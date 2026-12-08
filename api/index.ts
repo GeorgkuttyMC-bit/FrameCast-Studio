@@ -433,6 +433,37 @@ export function createApiRouter(): Router {
     }
   });
 
+  // Strictly validated output language configuration
+  const LANGUAGE_META = {
+    en: {
+      name: 'English',
+      nativeScriptNote: 'Natural conversational broadcast English.',
+      ttsDirective: 'Spoken clearly in natural English (en-US)',
+      wpmTarget: 145,
+    },
+    ml: {
+      name: 'Malayalam',
+      nativeScriptNote:
+        'Natural, fluent, conversational spoken Malayalam written strictly in Malayalam Unicode script (മലയാളം). Avoid robotic literal translation and avoid English transliteration.',
+      ttsDirective: 'Spoken clearly and naturally in fluent Malayalam (ml-IN)',
+      wpmTarget: 105,
+    },
+    de: {
+      name: 'German',
+      nativeScriptNote:
+        'Natural, fluent broadcast German (Deutsch) with clear spoken cadence and natural phrasing.',
+      ttsDirective: 'Spoken clearly and naturally in fluent German (de-DE)',
+      wpmTarget: 135,
+    },
+  } as const;
+
+  type SupportedLang = keyof typeof LANGUAGE_META;
+
+  const resolveLanguage = (raw?: string): SupportedLang => {
+    if (raw === 'ml' || raw === 'de' || raw === 'en') return raw;
+    return 'en';
+  };
+
   // Stage 2: Content Processing Agent - Gemini Analysis, Summary & Presentation Script
   router.post('/agents/analyze-and-script', async (req: Request, res: Response) => {
     try {
@@ -441,11 +472,13 @@ export function createApiRouter(): Router {
         targetDurationSec = 45,
         tone = 'Clear executive briefing',
         audience = 'General professional audience',
+        language = 'en',
       }: {
         extractedText?: string;
         targetDurationSec?: number;
         tone?: string;
         audience?: string;
+        language?: string;
       } = req.body ?? {};
 
       if (!extractedText || typeof extractedText !== 'string' || !extractedText.trim()) {
@@ -453,22 +486,28 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
       const clampedDuration = Math.min(120, Math.max(20, Number(targetDurationSec) || 45));
-      const targetWords = Math.round((clampedDuration / 60) * 145);
+      const targetWords = Math.round((clampedDuration / 60) * langMeta.wpmTarget);
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
         contents: `Analyze the following source material and produce a concise executive summary plus a spoken presenter video script.
 
+Output Language: ${langMeta.name}
+Language Guidelines: ${langMeta.nativeScriptNote}
 Target video length: ~${clampedDuration} seconds (~${targetWords} spoken words total).
 Target tone: ${tone}
 Target audience: ${audience}
+
+Write ALL fields (projectTitle, summary, keyTakeaways, presentationScript) natively in ${langMeta.name}.
 
 Source material:
 ${extractedText.slice(0, 24000)}`,
         config: {
           systemInstruction:
-            'You are a senior broadcast scriptwriter and content strategist. Write natural, engaging spoken narration meant to be delivered on camera by a talking presenter. Avoid stage brackets, markdown symbols, or robotic jargon in the spoken script.',
+            `You are a senior multilingual broadcast scriptwriter and content strategist. Write natural, engaging spoken narration in ${langMeta.name} meant to be delivered on camera by a talking presenter. Avoid stage brackets, markdown symbols, or robotic phrasing in the spoken script.`,
           ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
           responseMimeType: 'application/json',
           responseSchema: {
@@ -526,14 +565,16 @@ ${extractedText.slice(0, 24000)}`,
         presentationScript,
         keyTakeaways = [],
         sceneCount = 4,
-        preferredFraming = 'split',
+        preferredFraming = 'full-body-left',
+        language = 'en',
       }: {
         projectTitle?: string;
         summary?: string;
         presentationScript?: string;
         keyTakeaways?: string[];
         sceneCount?: number;
-        preferredFraming?: 'split' | 'pip' | 'full';
+        preferredFraming?: 'full-body-left' | 'full-body-right' | 'split' | 'pip' | 'full';
+        language?: string;
       } = req.body ?? {};
 
       if (!presentationScript || typeof presentationScript !== 'string') {
@@ -541,12 +582,15 @@ ${extractedText.slice(0, 24000)}`,
         return;
       }
 
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
       const clampedScenes = Math.min(6, Math.max(3, Number(sceneCount) || 4));
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Break this presentation into exactly ${clampedScenes} sequential video scenes and design a distinct visual asset (slide, data chart, architecture diagram, timeline, comparison, or editorial spotlight) for every scene.
+        contents: `Break this presentation into exactly ${clampedScenes} sequential video scenes designed for a FULL-BODY talking presenter moving alongside AI-generated / cinematic B-roll video footage (NOT text-heavy slides).
 
+Output Language for Narration & On-Screen Titles: ${langMeta.name} (${langMeta.nativeScriptNote})
 Project Title: ${projectTitle || 'Untitled Presentation'}
 Summary: ${summary || ''}
 Key Takeaways: ${Array.isArray(keyTakeaways) ? keyTakeaways.join(' | ') : ''}
@@ -556,13 +600,20 @@ Full Presentation Script:
 ${presentationScript.slice(0, 12000)}
 
 Rules:
-- Keep every scene's spoken narration concise (18 to 38 words per scene) so voice synthesis and lip-sync feel punchy and rhythmic.
-- Vary visual.kind across scenes so the video feels visually dynamic (do not repeat the same visual kind back-to-back).
-- Populate visual.chartData (3-5 items with numeric values) when kind is 'data-chart', visual.flowNodes (3-4 steps) when kind is 'architecture-flow' or 'timeline-roadmap', and visual.bullets (3 short items) + visual.metrics (2 concise items) for slides and comparisons.
-- Use clean editorial hex accents like #3B82F6, #10B981, #F59E0B, #38BDF8, or #6366F1.`,
+- Write every scene's title, spoken narration, visual.headline, visual.subheadline, visual.kicker, and visual.captionHighlight strictly in ${langMeta.name}.
+- Keep every scene's spoken narration concise (${langKey === 'ml' ? '14 to 28' : '18 to 36'} words per scene) so voice synthesis and lip-sync feel punchy and rhythmic.
+- Default to visual.kind = 'ai-broll-video' for every scene so the content side plays rich full-motion video footage rather than text slides!
+- IMPORTANT: Keep visual.videoSearchQuery and visual.fallbackVideoQuery strictly in simple ENGLISH nouns (regardless of narration language) so free public-domain B-roll video search finds exact visual matches!
+  - visual.videoSearchQuery: 2 to 3 simple concrete English visual nouns (e.g. "solar panels energy", "robotics laboratory", "modern city skyline", "earth space orbit", "software engineer computer", "wind turbine landscape"). Avoid abstract buzzwords!
+  - visual.fallbackVideoQuery: a broader 1 to 2 word English visual noun fallback (e.g. "solar energy", "technology", "city timelapse", "nature landscape").
+  - visual.shotPrompt: vivid 1-sentence cinematic B-roll camera shot description (no on-screen text).
+  - visual.cameraMotion: vary across scenes ('dolly-in', 'pan-right', 'pan-left', 'crane-up', 'orbit-zoom').
+  - visual.bRollTheme: pick the closest visual atmosphere ('tech-network', 'energy-nature', 'urban-future', 'space-science', 'studio-abstract', 'business-workspace').
+- If preferredFraming is 'full-body-left' or 'full-body-right', alternate gently between 'full-body-left' and 'full-body-right' across scenes so the full-body presenter dynamically moves around both sides of the stage! Otherwise honor preferredFraming.
+- Keep visual.headline short (3 to 6 words in ${langMeta.name}) for a minimal broadcast lower-third chapter title.`,
         config: {
           systemInstruction:
-            'You are an AI Storyboard & Motion-Graphics Director. Output strict JSON describing synchronized narration scenes and HD visual slide/B-roll layouts.',
+            `You are an AI Video Cinematographer & Storyboard Director. Output strict JSON for full-body talking-presenter videos in ${langMeta.name} backed by real cinematic B-roll video footage (using English search queries for B-roll lookup).`,
           ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
           responseMimeType: 'application/json',
           responseSchema: {
@@ -582,7 +633,7 @@ Rules:
                     },
                     framing: {
                       type: Type.STRING,
-                      enum: ['split', 'pip', 'full'],
+                      enum: ['full-body-left', 'full-body-right', 'split', 'pip', 'full'],
                     },
                     estimatedDurationSec: { type: Type.NUMBER },
                     visual: {
@@ -591,6 +642,8 @@ Rules:
                         kind: {
                           type: Type.STRING,
                           enum: [
+                            'ai-broll-video',
+                            'cinematic-motion',
                             'slide-bullets',
                             'data-chart',
                             'architecture-flow',
@@ -606,6 +659,24 @@ Rules:
                         backgroundMood: {
                           type: Type.STRING,
                           enum: ['midnight', 'slate', 'cobalt', 'emerald', 'warm-graphite'],
+                        },
+                        videoSearchQuery: { type: Type.STRING },
+                        fallbackVideoQuery: { type: Type.STRING },
+                        shotPrompt: { type: Type.STRING },
+                        cameraMotion: {
+                          type: Type.STRING,
+                          enum: ['dolly-in', 'pan-right', 'pan-left', 'crane-up', 'orbit-zoom'],
+                        },
+                        bRollTheme: {
+                          type: Type.STRING,
+                          enum: [
+                            'tech-network',
+                            'energy-nature',
+                            'urban-future',
+                            'space-science',
+                            'studio-abstract',
+                            'business-workspace',
+                          ],
                         },
                         bullets: {
                           type: Type.ARRAY,
@@ -658,6 +729,11 @@ Rules:
                         'subheadline',
                         'accentHex',
                         'backgroundMood',
+                        'videoSearchQuery',
+                        'fallbackVideoQuery',
+                        'shotPrompt',
+                        'cameraMotion',
+                        'bRollTheme',
                         'bullets',
                         'metrics',
                         'chartData',
@@ -691,6 +767,233 @@ Rules:
         sceneNumber: idx + 1,
       }));
       res.json({ scenes });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Stage 4B: Free AI B-Roll Video Agent (Wikimedia Commons CC0 Videos + High-Res Motion Photography)
+  router.post('/agents/generate-broll', async (req: Request, res: Response) => {
+    try {
+      const {
+        videoSearchQuery = '',
+        fallbackVideoQuery = '',
+        sceneTitle = 'Visual B-Roll',
+        sceneIndex = 0,
+      }: {
+        videoSearchQuery?: string;
+        fallbackVideoQuery?: string;
+        sceneTitle?: string;
+        sceneIndex?: number;
+      } = req.body ?? {};
+
+      const queries = [
+        String(videoSearchQuery || '').trim(),
+        String(fallbackVideoQuery || '').trim(),
+        String(sceneTitle || '').trim(),
+      ]
+        .filter((q) => q.length > 1)
+        .map((q) => q.replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60));
+
+      const isAllowedWikimediaUrl = (u?: string): u is string =>
+        typeof u === 'string' &&
+        (u.startsWith('https://upload.wikimedia.org/') ||
+          u.startsWith('https://thumb.wikimedia.org/'));
+
+      const searchWikiVideos = async (q: string) => {
+        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+        apiUrl.searchParams.set('action', 'query');
+        apiUrl.searchParams.set('generator', 'search');
+        apiUrl.searchParams.set('gsrnamespace', '6');
+        apiUrl.searchParams.set('gsrsearch', `filetype:video ${q}`);
+        apiUrl.searchParams.set('gsrlimit', '6');
+        apiUrl.searchParams.set('prop', 'videoinfo');
+        apiUrl.searchParams.set('viprop', 'url|mime|size|derivatives|thumburl');
+        apiUrl.searchParams.set('iiurlwidth', '960');
+        apiUrl.searchParams.set('format', 'json');
+
+        const r = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': 'FrameCastStudio/1.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(7500),
+        });
+        if (!r.ok) return null;
+        const json = (await r.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                title?: string;
+                videoinfo?: Array<{
+                  url?: string;
+                  mime?: string;
+                  size?: number;
+                  thumburl?: string;
+                  derivatives?: Array<{ src?: string; type?: string; shortside?: number }>;
+                }>;
+              }
+            >;
+          };
+        };
+
+        const pages = Object.values(json.query?.pages || {});
+        if (pages.length === 0) return null;
+
+        // Pick a valid fast-streaming WebM/MP4 derivative (offset gently by sceneIndex so adjacent scenes don't duplicate)
+        for (let offset = 0; offset < pages.length; offset++) {
+          const page = pages[(offset + Number(sceneIndex || 0)) % pages.length];
+          const info = page.videoinfo?.[0];
+          if (!info) continue;
+
+          const derivs = Array.isArray(info.derivatives) ? info.derivatives : [];
+          const pickDeriv =
+            derivs.find(
+              (d) =>
+                isAllowedWikimediaUrl(d.src) &&
+                d.src.includes('.720p.') &&
+                (d.type?.includes('webm') || d.type?.includes('mp4'))
+            ) ||
+            derivs.find(
+              (d) =>
+                isAllowedWikimediaUrl(d.src) &&
+                d.src.includes('.480p.') &&
+                (d.type?.includes('webm') || d.type?.includes('mp4'))
+            ) ||
+            derivs.find(
+              (d) =>
+                isAllowedWikimediaUrl(d.src) &&
+                d.src.includes('.360p.') &&
+                (d.type?.includes('webm') || d.type?.includes('mp4'))
+            ) ||
+            derivs.find(
+              (d) =>
+                isAllowedWikimediaUrl(d.src) &&
+                (d.type?.includes('vp9') || d.type?.includes('webm'))
+            );
+
+          const rawVideo =
+            isAllowedWikimediaUrl(info.url) &&
+            (info.mime === 'video/webm' || info.mime === 'video/mp4') &&
+            (info.size || 0) < 28_000_000
+              ? info.url.split('?')[0]
+              : undefined;
+
+          const videoUrl = pickDeriv?.src || rawVideo;
+          if (videoUrl && isAllowedWikimediaUrl(videoUrl)) {
+            const cleanTitle = (page.title || sceneTitle)
+              .replace(/^File:/i, '')
+              .replace(/\.[^.]+$/, '')
+              .replace(/_/g, ' ')
+              .slice(0, 72);
+            return {
+              mediaKind: 'video' as const,
+              videoUrl,
+              posterUrl: isAllowedWikimediaUrl(info.thumburl) ? info.thumburl : undefined,
+              title: cleanTitle,
+              sourceLabel: 'Wikimedia Commons CC0 Video',
+              searchQueryUsed: q,
+            };
+          }
+        }
+        return null;
+      };
+
+      const searchWikiPhoto = async (q: string) => {
+        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+        apiUrl.searchParams.set('action', 'query');
+        apiUrl.searchParams.set('generator', 'search');
+        apiUrl.searchParams.set('gsrnamespace', '6');
+        apiUrl.searchParams.set('gsrsearch', `filetype:bitmap ${q}`);
+        apiUrl.searchParams.set('gsrlimit', '5');
+        apiUrl.searchParams.set('prop', 'imageinfo');
+        apiUrl.searchParams.set('iiprop', 'url|mime|size');
+        apiUrl.searchParams.set('iiurlwidth', '1280');
+        apiUrl.searchParams.set('format', 'json');
+
+        const r = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': 'FrameCastStudio/1.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!r.ok) return null;
+        const json = (await r.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                title?: string;
+                imageinfo?: Array<{
+                  thumburl?: string;
+                  url?: string;
+                  mime?: string;
+                  width?: number;
+                  height?: number;
+                }>;
+              }
+            >;
+          };
+        };
+
+        const pages = Object.values(json.query?.pages || {});
+        for (const page of pages) {
+          const info = page.imageinfo?.[0];
+          if (!info) continue;
+          const imgUrl = info.thumburl || info.url;
+          if (
+            isAllowedWikimediaUrl(imgUrl) &&
+            (info.mime === 'image/jpeg' || info.mime === 'image/png' || info.mime === 'image/webp')
+          ) {
+            const cleanTitle = (page.title || sceneTitle)
+              .replace(/^File:/i, '')
+              .replace(/\.[^.]+$/, '')
+              .replace(/_/g, ' ')
+              .slice(0, 72);
+            return {
+              mediaKind: 'animated-image' as const,
+              imageUrl: imgUrl,
+              title: cleanTitle,
+              sourceLabel: 'Wikimedia Commons Motion Visual',
+              searchQueryUsed: q,
+            };
+          }
+        }
+        return null;
+      };
+
+      // Tier 1: Real Free Streaming Video Clips
+      for (const q of queries) {
+        try {
+          const foundVideo = await searchWikiVideos(q);
+          if (foundVideo) {
+            res.json({ bRollMedia: foundVideo });
+            return;
+          }
+        } catch {
+          // Try next query or tier
+        }
+      }
+
+      // Tier 2: High-Res Free Photography animated via 2.5D Ken Burns Camera Motion
+      for (const q of queries) {
+        try {
+          const foundPhoto = await searchWikiPhoto(q);
+          if (foundPhoto) {
+            res.json({ bRollMedia: foundPhoto });
+            return;
+          }
+        } catch {
+          // Try next tier
+        }
+      }
+
+      // Tier 3: Built-in 60 FPS AI-Directed Procedural Motion Video Backdrop
+      res.json({
+        bRollMedia: {
+          mediaKind: 'procedural',
+          title: sceneTitle,
+          sourceLabel: 'AI-Directed Motion Cinema Engine',
+          searchQueryUsed: queries[0] || sceneTitle,
+        },
+      });
     } catch (err) {
       const { status, message } = formatApiError(err);
       res.status(status).json({ error: message });
@@ -747,7 +1050,7 @@ Rules:
             },
             {
               text: `Locate the presenter's facial landmarks in this portrait image using normalized coordinates where x=0 is the left edge, x=1 is the right edge, y=0 is the top edge, and y=1 is the bottom edge of the full image.
-Be extremely accurate on mouthCenter (exact center where upper and lower lips meet), mouthWidth (width from left mouth corner to right mouth corner), upperLipY, lowerLipY, chinY (bottom edge of chin), leftEye (viewer's left eye center & bounding width/height), rightEye (viewer's right eye center & width/height), and sampled natural hex colors for skinToneHex, lipToneHex, shadowToneHex (darker skin shadow), and backgroundToneHex.`,
+Be extremely accurate on mouthCenter (exact center where upper and lower lips meet), mouthWidth (width from left mouth corner to right mouth corner), upperLipY, lowerLipY, chinY (bottom edge of chin), leftEye (viewer's left eye center & bounding width/height), rightEye (viewer's right eye center & width/height), sampled natural hex colors for skinToneHex, lipToneHex, shadowToneHex (darker skin shadow), backgroundToneHex, and suggestedBodyId choosing the best-matching realistic full-body presenter build/attire ('exec-male', 'keynote-male', 'exec-female', or 'broadcast-female').`,
             },
           ],
         },
@@ -825,6 +1128,10 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
               shadowToneHex: { type: Type.STRING },
               backgroundToneHex: { type: Type.STRING },
               presenterStyleNote: { type: Type.STRING },
+              suggestedBodyId: {
+                type: Type.STRING,
+                enum: ['exec-male', 'keynote-male', 'exec-female', 'broadcast-female'],
+              },
             },
             required: [
               'faceDetected',
@@ -845,6 +1152,7 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
               'shadowToneHex',
               'backgroundToneHex',
               'presenterStyleNote',
+              'suggestedBodyId',
             ],
           },
         },
@@ -866,11 +1174,13 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
         voiceName = 'Kore',
         style = 'Clear, natural broadcast presenter',
         expressive = false,
+        language = 'en',
       }: {
         text?: string;
         voiceName?: string;
         style?: string;
         expressive?: boolean;
+        language?: string;
       } = req.body ?? {};
 
       if (!text || typeof text !== 'string' || !text.trim()) {
@@ -878,6 +1188,9 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
         return;
       }
 
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
+      const combinedStyle = `${langMeta.ttsDirective}; ${style}`.slice(0, 180);
       const safeVoice = ALLOWED_VOICES.has(voiceName) ? voiceName : 'Kore';
       const ttsAttempts = expressive
         ? [
@@ -908,7 +1221,7 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
                   {
                     text: text.trim().slice(0, 2000),
                     speechMetadata: {
-                      style: style.slice(0, 140),
+                      style: combinedStyle,
                     },
                   },
                 ],
@@ -967,6 +1280,8 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
         projectTitle,
         scenes = [],
         faceLandmarks,
+        language = 'en',
+        aspectRatio = '16:9',
       }: {
         projectTitle?: string;
         scenes?: Array<{
@@ -984,12 +1299,18 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
           confidence?: number;
           presenterStyleNote?: string;
         };
+        language?: string;
+        aspectRatio?: string;
       } = req.body ?? {};
 
       if (!Array.isArray(scenes) || scenes.length === 0) {
         res.status(400).json({ error: 'No scenes provided for Quality Review.' });
         return;
       }
+
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
+      const safeAspect = ['16:9', '9:16', '1:1', '4:5'].includes(aspectRatio) ? aspectRatio : '16:9';
 
       const totalWords = scenes.reduce(
         (sum, s) => sum + (s.narration?.trim().split(/\s+/).filter(Boolean).length || 0),
@@ -1001,7 +1322,7 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
           .toFixed(1)
       );
       const averageWpm =
-        totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : 140;
+        totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : langMeta.wpmTarget;
       const audioReadyCount = scenes.filter((s) => s.hasAudio).length;
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
@@ -1009,6 +1330,8 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
         contents: `Perform a structured broadcast Quality Review for this generated talking-presenter video.
 
 Project: ${projectTitle || 'Untitled Video'}
+Output Language: ${langMeta.name} (natural target cadence ~${langMeta.wpmTarget} WPM)
+Video Aspect Ratio: ${safeAspect}
 Total Scenes: ${scenes.length}
 Measured Duration: ${totalDurationSec}s
 Measured Speaking Pace: ${averageWpm} words per minute
@@ -1019,16 +1342,16 @@ Scene Breakdown:
 ${scenes
   .map(
     (s) =>
-      `Scene ${s.sceneNumber} (${s.title}) | Framing: ${s.framing} | Visual: ${s.visualKind || 'slide'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
+      `Scene ${s.sceneNumber} (${s.title}) | Framing: ${s.framing} | Visual: ${s.visualKind || 'ai-broll-video'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
   )
   .join('\n\n')}
 
 Evaluate exactly three checks:
 1. id: "lip-sync" (Lip Sync & Facial Landmark Alignment)
-2. id: "narration" (Narration Clarity & Pacing at ${averageWpm} WPM)
-3. id: "visual-quality" (Visual Variety, Framing Contrast & Slide Density)
+2. id: "narration" (Narration Clarity & Pacing in ${langMeta.name} at ${averageWpm} WPM)
+3. id: "visual-quality" (Visual Variety, ${safeAspect} Stage Composition & AI B-Roll Balance)
 
-Also suggest up to 2 concise script polish improvements if any scene narration feels wordy or awkward.`,
+Also suggest up to 2 concise script polish improvements if any scene narration feels wordy or awkward — write any revisedNarration strictly in ${langMeta.name}.`,
         config: {
           systemInstruction:
             'You are a broadcast Video Quality Review Agent. Ground your audit strictly in the actual measured metrics and scene scripts provided. Be practical, honest, and concise.',

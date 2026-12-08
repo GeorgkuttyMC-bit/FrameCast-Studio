@@ -16,12 +16,17 @@ import {
 import {
   AgentStageId,
   AgentStageState,
+  BRollMediaAsset,
   ContentAnalysisResult,
   FaceLandmarks,
+  getVideoDimensions,
+  HumanBodyId,
   PresenterFraming,
   QualityReviewResult,
   SavedProjectSummary,
   StoryboardScene,
+  VideoAspectRatio,
+  VideoLanguage,
   VoicePersona,
   WorkspaceTab,
 } from './types/studio';
@@ -53,19 +58,19 @@ const INITIAL_STAGES: AgentStageState[] = [
   },
   {
     id: 'presenter-landmarks',
-    label: '4A. Presenter Face Tracker',
+    label: '4A. Full-Body & Face Tracker',
     agentGroup: 'Presenter Generation',
-    modelLabel: 'Gemini Vision + Neural Mesh',
+    modelLabel: 'Gemini Vision + Multi-Viseme Rig',
     status: 'idle',
-    detail: 'Maps eyes, brows, upper/lower lips, and chin on the attached face photo.',
+    detail: 'Maps eyes, lips, and jaw onto a moving full-body studio presenter.',
   },
   {
     id: 'visual-assets',
-    label: '4B. Slides & Motion B-Roll',
-    agentGroup: 'Visual Asset Agent',
-    modelLabel: 'gemini-4-hydrogen + HD Canvas',
+    label: '4B. AI B-Roll Video Agent',
+    agentGroup: 'Visual Video Agent',
+    modelLabel: 'Gemini + Free CC0 Video',
     status: 'idle',
-    detail: 'Builds slides, data charts, architecture diagrams, and motion graphics.',
+    detail: 'Matches content-aware CC0 B-roll videos & 60fps cinema backdrops per scene.',
   },
   {
     id: 'voice-tts',
@@ -136,13 +141,16 @@ export default function App() {
   const defaultPreset = PRESENTER_PRESETS[0];
   const [presenterName, setPresenterName] = useState(defaultPreset.name);
   const [presenterImageSrc, setPresenterImageSrc] = useState(defaultPreset.imageUrl);
+  const [humanBodyId, setHumanBodyId] = useState<HumanBodyId>(defaultPreset.defaultBodyId);
   const [isCustomFace, setIsCustomFace] = useState(false);
   const [landmarks, setLandmarks] = useState<FaceLandmarks>(DEFAULT_FACE_LANDMARKS);
   const [isAnalyzingFace, setIsAnalyzingFace] = useState(false);
   const [voicePersona, setVoicePersona] = useState<VoicePersona>(defaultPreset.recommendedVoice);
   const [voiceStyle, setVoiceStyle] = useState(defaultPreset.voiceStyle);
   const [expressiveTts, setExpressiveTts] = useState(false);
-  const [defaultFraming, setDefaultFraming] = useState<PresenterFraming>('split');
+  const [defaultFraming, setDefaultFraming] = useState<PresenterFraming>('full-body-left');
+  const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
+  const [language, setLanguage] = useState<VideoLanguage>('en');
 
   // Source content state
   const [sourceMode, setSourceMode] = useState<'text' | 'file' | 'url'>('text');
@@ -166,6 +174,7 @@ export default function App() {
   const [scenes, setScenes] = useState<StoryboardScene[]>([]);
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [showSubtitles, setShowSubtitles] = useState(true);
+  const [bRollLoadingSceneId, setBRollLoadingSceneId] = useState<string | null>(null);
 
   // Quality review & export state
   const [qualityReview, setQualityReview] = useState<QualityReviewResult | null>(null);
@@ -228,6 +237,9 @@ export default function App() {
         });
         if (resp.landmarks && resp.landmarks.mouthCenter) {
           setLandmarks(resp.landmarks);
+          if (resp.landmarks.suggestedBodyId) {
+            setHumanBodyId(resp.landmarks.suggestedBodyId);
+          }
           return resp.landmarks;
         }
         return landmarks;
@@ -245,6 +257,7 @@ export default function App() {
     if (!preset) return;
     setPresenterName(preset.name);
     setPresenterImageSrc(preset.imageUrl);
+    setHumanBodyId(preset.defaultBodyId);
     setIsCustomFace(false);
     setVoicePersona(preset.recommendedVoice);
     setVoiceStyle(preset.voiceStyle);
@@ -286,6 +299,8 @@ export default function App() {
             visualKind: s.visual.kind,
           })),
           faceLandmarks: currentLandmarks,
+          language,
+          aspectRatio,
         });
         setQualityReview(review);
         updateStage('quality-review', {
@@ -300,7 +315,7 @@ export default function App() {
         setIsReviewLoading(false);
       }
     },
-    [updateStage]
+    [updateStage, language, aspectRatio]
   );
 
   // Full Multi-Agent Pipeline Orchestrator
@@ -362,6 +377,7 @@ export default function App() {
         extractedText: extractRes.extractedText,
         targetDurationSec,
         tone,
+        language,
       });
 
       setAnalysis(analysisRes);
@@ -371,15 +387,11 @@ export default function App() {
         detail: `Generated "${analysisRes.projectTitle}" (${analysisRes.keyTakeaways.length} takeaways).`,
       });
 
-      // Stage 3: Storyboard & Visual Asset Blueprints
+      // Stage 3: Storyboard & AI B-Roll Cinematography Blueprints
       const t3 = performance.now();
       updateStage('storyboard', {
         status: 'running',
-        detail: `Building ${sceneCount}-scene storyboard and narration timeline...`,
-      });
-      updateStage('visual-assets', {
-        status: 'running',
-        detail: 'Designing slide layouts, animated charts, and B-roll motion specs...',
+        detail: `Directing ${sceneCount}-scene storyboard, stage blocking, and B-roll video queries...`,
       });
 
       const storyboardRes = await postJson<{ scenes: StoryboardScene[] }>('/api/agents/storyboard', {
@@ -389,6 +401,7 @@ export default function App() {
         keyTakeaways: analysisRes.keyTakeaways,
         sceneCount,
         preferredFraming: defaultFraming,
+        language,
       });
 
       const initialScenes = storyboardRes.scenes.map((s) => ({
@@ -401,19 +414,20 @@ export default function App() {
       updateStage('storyboard', {
         status: 'done',
         durationMs: performance.now() - t3,
-        detail: `Created ${initialScenes.length} synchronized scenes on the narration timeline.`,
-      });
-      updateStage('visual-assets', {
-        status: 'done',
-        durationMs: performance.now() - t3,
-        detail: `Prepared ${initialScenes.length} HD visual scenes (${initialScenes.map((s) => s.visual.kind).join(', ')}).`,
+        detail: `Created ${initialScenes.length} full-body scenes with AI B-roll shot direction.`,
       });
 
-      // Stage 4: Parallel Presenter Vision Tracking + Voice Synthesis
+      // Stage 4: 3 True Parallel Branches — 4A Face Landmarks + 4B AI B-Roll Videos + 4C Voice TTS
       const t4Face = performance.now();
       updateStage('presenter-landmarks', {
         status: 'running',
-        detail: 'Running Gemini Vision landmark detection on attached presenter face...',
+        detail: 'Mapping facial landmarks for multi-viseme lip-sync & full-body head mount...',
+      });
+
+      const t4BRoll = performance.now();
+      updateStage('visual-assets', {
+        status: 'running',
+        detail: `Fetching free CC0 B-roll videos & motion cinema for ${initialScenes.length} scenes...`,
       });
 
       const t4Voice = performance.now();
@@ -422,20 +436,83 @@ export default function App() {
         detail: `Synthesizing ${initialScenes.length} scene audio tracks with ${voicePersona} (${expressiveTts ? 'Flash TTS' : 'Flash Lite TTS'})...`,
       });
 
+      const sceneDrafts: StoryboardScene[] = [...initialScenes];
+
       const facePromise = analyzePresenterFace(presenterImageSrc).then((lm) => {
         updateStage('presenter-landmarks', {
           status: 'done',
           durationMs: performance.now() - t4Face,
-          detail: `Face landmarks locked (${Math.round(lm.confidence * 100)}% confidence) for real-time lip-sync.`,
+          detail: `Face landmarks locked (${Math.round(lm.confidence * 100)}% confidence) on moving full-body presenter.`,
         });
         return lm;
       });
 
-      const voicedScenes: StoryboardScene[] = [...initialScenes];
+      let bRollVideoHits = 0;
+      let bRollDone = 0;
+
+      const fetchOneBRoll = async (idx: number) => {
+        const current = sceneDrafts[idx];
+        try {
+          const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
+            videoSearchQuery: current.visual.videoSearchQuery || current.title,
+            fallbackVideoQuery: current.visual.fallbackVideoQuery || current.visual.headline,
+            sceneTitle: current.title,
+            sceneIndex: idx,
+          });
+          if (res.bRollMedia) {
+            if (res.bRollMedia.mediaKind === 'video') bRollVideoHits += 1;
+            sceneDrafts[idx] = {
+              ...sceneDrafts[idx],
+              visual: {
+                ...sceneDrafts[idx].visual,
+                bRollMedia: res.bRollMedia,
+              },
+            };
+          }
+        } catch {
+          sceneDrafts[idx] = {
+            ...sceneDrafts[idx],
+            visual: {
+              ...sceneDrafts[idx].visual,
+              bRollMedia: {
+                mediaKind: 'procedural',
+                title: current.title,
+                sourceLabel: 'AI-Directed Motion Cinema Engine',
+                searchQueryUsed: current.visual.videoSearchQuery || current.title,
+              },
+            },
+          };
+        }
+        bRollDone += 1;
+        setScenes([...sceneDrafts]);
+        updateStage('visual-assets', {
+          status: 'running',
+          detail: `Prepared ${bRollDone}/${sceneDrafts.length} AI B-roll scenes (${bRollVideoHits} live CC0 videos)...`,
+        });
+      };
+
+      const bRollPromise = (async () => {
+        for (let i = 0; i < sceneDrafts.length; i += 2) {
+          const batch = [fetchOneBRoll(i)];
+          if (i + 1 < sceneDrafts.length) {
+            batch.push(fetchOneBRoll(i + 1));
+          }
+          await Promise.all(batch);
+        }
+        updateStage('visual-assets', {
+          status: 'done',
+          durationMs: performance.now() - t4BRoll,
+          detail:
+            bRollVideoHits > 0
+              ? `Matched ${bRollVideoHits} live CC0 B-roll videos + ${sceneDrafts.length - bRollVideoHits} motion cinema scenes.`
+              : `Prepared ${sceneDrafts.length} AI-directed motion cinema scenes.`,
+        });
+      })();
+
       let voicedOk = 0;
 
       const synthesizeOne = async (idx: number) => {
-        const scene = voicedScenes[idx];
+        const scene = sceneDrafts[idx];
         try {
           const voiceRes = await postJson<{
             audioDataUrl: string;
@@ -445,9 +522,10 @@ export default function App() {
             voiceName: voicePersona,
             style: `${voiceStyle}; ${scene.emotion} tone`,
             expressive: expressiveTts,
+            language,
           });
-          voicedScenes[idx] = {
-            ...scene,
+          sceneDrafts[idx] = {
+            ...sceneDrafts[idx],
             audioDataUrl: voiceRes.audioDataUrl,
             actualAudioDurationSec: voiceRes.durationSec,
             audioLoading: false,
@@ -456,23 +534,23 @@ export default function App() {
           voicedOk += 1;
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'TTS failed';
-          voicedScenes[idx] = {
-            ...scene,
+          sceneDrafts[idx] = {
+            ...sceneDrafts[idx],
             audioLoading: false,
             audioError: msg,
           };
         }
-        setScenes([...voicedScenes]);
+        setScenes([...sceneDrafts]);
         updateStage('voice-tts', {
           status: 'running',
-          detail: `Synthesized ${voicedOk} of ${voicedScenes.length} WAV narration tracks...`,
+          detail: `Synthesized ${voicedOk} of ${sceneDrafts.length} WAV narration tracks...`,
         });
       };
 
       const voicePromise = (async () => {
-        for (let i = 0; i < voicedScenes.length; i += 2) {
+        for (let i = 0; i < sceneDrafts.length; i += 2) {
           const batch = [synthesizeOne(i)];
-          if (i + 1 < voicedScenes.length) {
+          if (i + 1 < sceneDrafts.length) {
             batch.push(synthesizeOne(i + 1));
           }
           await Promise.all(batch);
@@ -482,21 +560,23 @@ export default function App() {
           durationMs: performance.now() - t4Voice,
           detail:
             voicedOk > 0
-              ? `${voicedOk}/${voicedScenes.length} 24kHz WAV tracks ready (${voicedScenes.reduce((s, x) => s + (x.actualAudioDurationSec || x.estimatedDurationSec), 0).toFixed(1)}s total).`
+              ? `${voicedOk}/${sceneDrafts.length} 24kHz WAV tracks ready (${sceneDrafts.reduce((s, x) => s + (x.actualAudioDurationSec || x.estimatedDurationSec), 0).toFixed(1)}s total).`
               : 'Voice synthesis encountered an error. You can retry per scene in Storyboard.',
         });
       })();
 
-      const [lockedLandmarks] = await Promise.all([facePromise, voicePromise]);
+      const [lockedLandmarks] = await Promise.all([facePromise, bRollPromise, voicePromise]);
+      const voicedScenes = sceneDrafts;
 
       // Stage 5: Video Composer Ready
       const totalDur = voicedScenes.reduce(
         (acc, s) => acc + (s.actualAudioDurationSec || s.estimatedDurationSec || 6),
         0
       );
+      const dims = getVideoDimensions(aspectRatio);
       updateStage('video-composer', {
         status: 'done',
-        detail: `HD 1280x720 timeline assembled (${totalDur.toFixed(1)}s). Ready for live playback & video export.`,
+        detail: `${aspectRatio} (${dims.width}×${dims.height}) timeline assembled (${totalDur.toFixed(1)}s). Ready for live playback & export.`,
       });
 
       // Stage 6: Quality Review Agent (Gemini Validation)
@@ -556,6 +636,7 @@ export default function App() {
           voiceName: voicePersona,
           style: `${voiceStyle}; ${target.emotion} tone`,
           expressive: expressiveTts,
+          language,
         }
       );
 
@@ -586,6 +667,41 @@ export default function App() {
     handleRegenerateSceneVoice(target.id, revisedNarration);
   };
 
+  const handleRegenerateSceneBRoll = async (sceneId: string) => {
+    const idx = scenes.findIndex((s) => s.id === sceneId);
+    if (idx < 0) return;
+    const target = scenes[idx];
+    setBRollLoadingSceneId(sceneId);
+    try {
+      const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
+        videoSearchQuery: target.visual.videoSearchQuery || target.title,
+        fallbackVideoQuery: target.visual.fallbackVideoQuery || target.visual.headline,
+        sceneTitle: target.title,
+        sceneIndex: idx + Math.floor(Math.random() * 4),
+      });
+      if (res.bRollMedia) {
+        setScenes((prev) =>
+          prev.map((s) =>
+            s.id === sceneId
+              ? {
+                  ...s,
+                  visual: {
+                    ...s.visual,
+                    kind: 'ai-broll-video',
+                    bRollMedia: res.bRollMedia,
+                  },
+                }
+              : s
+          )
+        );
+      }
+    } catch {
+      // Keep current scene visual if network lookup fails
+    } finally {
+      setBRollLoadingSceneId(null);
+    }
+  };
+
   // Full HD Video Render + FFmpeg MP4 Export
   const handleRenderFinalVideo = async () => {
     if (scenes.length === 0) return;
@@ -604,8 +720,10 @@ export default function App() {
         projectTitle: analysis?.projectTitle || 'FrameCast Studio Presentation',
         presenterName,
         presenterImageSrc,
+        humanBodyId,
         landmarks,
         showSubtitles,
+        aspectRatio,
         onProgress: setExportProgress,
       });
       exportedBlobRef.current = result.blobUrl;
@@ -658,11 +776,11 @@ export default function App() {
                 Agentic Presenter Video Studio
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Attach a presenter face photo and content source to generate a lip-synced HD presentation video—with every agent workflow visible in one unified window.
+                Attach a presenter face photo and content source to generate a full-body moving presenter paired with content-matched AI B-roll videos—all workflows in one unified window.
               </p>
             </div>
             <div className="text-xs text-slate-500">
-              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS ·{' '}
+              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Free CC0 Video ·{' '}
               {ffmpegAvailable ? 'FFmpeg H.264 MP4' : 'HD Browser Video'}
             </div>
           </div>
@@ -674,6 +792,8 @@ export default function App() {
                 presenterName={presenterName}
                 onPresenterNameChange={setPresenterName}
                 presenterImageSrc={presenterImageSrc}
+                humanBodyId={humanBodyId}
+                onHumanBodyIdChange={setHumanBodyId}
                 isCustomFace={isCustomFace}
                 onSelectPresetPresenter={handleSelectPresetPresenter}
                 onUploadFaceDataUrl={handleUploadFaceDataUrl}
@@ -685,6 +805,10 @@ export default function App() {
                 onExpressiveTtsChange={setExpressiveTts}
                 defaultFraming={defaultFraming}
                 onDefaultFramingChange={setDefaultFraming}
+                aspectRatio={aspectRatio}
+                onAspectRatioChange={setAspectRatio}
+                language={language}
+                onLanguageChange={setLanguage}
                 sourceMode={sourceMode}
                 onSourceModeChange={setSourceMode}
                 rawText={rawText}
@@ -710,11 +834,14 @@ export default function App() {
                 projectTitle={analysis?.projectTitle || 'FrameCast Studio'}
                 presenterName={presenterName}
                 presenterImageSrc={presenterImageSrc}
+                humanBodyId={humanBodyId}
                 landmarks={landmarks}
                 scenes={scenes}
                 activeSceneIndex={activeSceneIndex}
                 onSelectSceneIndex={setActiveSceneIndex}
                 defaultFraming={defaultFraming}
+                aspectRatio={aspectRatio}
+                language={language}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
               />
@@ -818,8 +945,10 @@ export default function App() {
         <section id="storyboard" className="scroll-mt-20">
           <StoryboardEditor
             scenes={scenes}
+            bRollLoadingSceneId={bRollLoadingSceneId}
             onUpdateScene={handleUpdateScene}
             onRegenerateSceneVoice={(sceneId) => handleRegenerateSceneVoice(sceneId)}
+            onRegenerateSceneBRoll={handleRegenerateSceneBRoll}
             onPreviewSceneInStudio={(index) => {
               setActiveSceneIndex(index);
               jumpToSection('studio');
@@ -835,6 +964,8 @@ export default function App() {
           <ExportAndReviewPanel
             projectTitle={analysis?.projectTitle || 'FrameCast Studio Video'}
             scenes={scenes}
+            aspectRatio={aspectRatio}
+            language={language}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
             onRunQualityReview={() =>

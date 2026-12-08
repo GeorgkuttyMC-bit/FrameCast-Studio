@@ -1,12 +1,23 @@
 import { ChangeEvent, useEffect, useRef, useState } from 'react';
 import { Camera, FileText, Globe, Upload, X } from 'lucide-react';
-import { PRESENTER_PRESETS, SAMPLE_BRIEFS, VOICE_OPTIONS } from '../data/presets';
-import { FaceLandmarks, PresenterFraming, VoicePersona } from '../types/studio';
+import { HUMAN_BODY_PRESETS, PRESENTER_PRESETS, SAMPLE_BRIEFS, VOICE_OPTIONS } from '../data/presets';
+import {
+  FaceLandmarks,
+  HumanBodyId,
+  PresenterFraming,
+  VIDEO_ASPECT_OPTIONS,
+  VIDEO_LANGUAGE_OPTIONS,
+  VideoAspectRatio,
+  VideoLanguage,
+  VoicePersona,
+} from '../types/studio';
 
 interface StudioComposerPanelProps {
   presenterName: string;
   onPresenterNameChange: (name: string) => void;
   presenterImageSrc: string;
+  humanBodyId: HumanBodyId;
+  onHumanBodyIdChange: (bodyId: HumanBodyId) => void;
   isCustomFace: boolean;
   onSelectPresetPresenter: (presetId: string) => void;
   onUploadFaceDataUrl: (dataUrl: string, label: string) => void;
@@ -18,6 +29,10 @@ interface StudioComposerPanelProps {
   onExpressiveTtsChange: (val: boolean) => void;
   defaultFraming: PresenterFraming;
   onDefaultFramingChange: (framing: PresenterFraming) => void;
+  aspectRatio: VideoAspectRatio;
+  onAspectRatioChange: (ratio: VideoAspectRatio) => void;
+  language: VideoLanguage;
+  onLanguageChange: (lang: VideoLanguage) => void;
   sourceMode: 'text' | 'file' | 'url';
   onSourceModeChange: (mode: 'text' | 'file' | 'url') => void;
   rawText: string;
@@ -40,6 +55,8 @@ export function StudioComposerPanel({
   presenterName,
   onPresenterNameChange,
   presenterImageSrc,
+  humanBodyId,
+  onHumanBodyIdChange,
   isCustomFace,
   onSelectPresetPresenter,
   onUploadFaceDataUrl,
@@ -51,6 +68,10 @@ export function StudioComposerPanel({
   onExpressiveTtsChange,
   defaultFraming,
   onDefaultFramingChange,
+  aspectRatio,
+  onAspectRatioChange,
+  language,
+  onLanguageChange,
   sourceMode,
   onSourceModeChange,
   rawText,
@@ -173,7 +194,7 @@ export function StudioComposerPanel({
           <div>
             <h2 className="text-base font-semibold text-slate-900">1. Presenter Face & Voice</h2>
             <p className="text-xs text-slate-500 mt-1">
-              Upload any front-facing portrait or pick a studio presenter. Gemini Vision maps eyes, lips, and jaw for lip-sync animation.
+              Upload any front-facing portrait or pick a studio presenter. Gemini Vision maps eyes, lips, and jaw for realistic face animation on a moving full-body stage presenter.
             </p>
           </div>
         </div>
@@ -305,8 +326,27 @@ export function StudioComposerPanel({
           </div>
         </div>
 
+        {/* Photorealistic AI Human Body Selector */}
+        <div className="space-y-1.5 pt-3 border-t border-slate-100">
+          <label htmlFor="human-body-select" className="block text-xs font-medium text-slate-700">
+            AI Human Character Body (Auto-matched to your attached face)
+          </label>
+          <select
+            id="human-body-select"
+            value={humanBodyId}
+            onChange={(e) => onHumanBodyIdChange(e.target.value as HumanBodyId)}
+            className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+          >
+            {HUMAN_BODY_PRESETS.map((body) => (
+              <option key={body.id} value={body.id}>
+                {body.label} — {body.outfitNote}
+              </option>
+            ))}
+          </select>
+        </div>
+
         {/* Voice Persona & Framing */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-slate-100">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
           <div className="space-y-1.5">
             <label htmlFor="voice-select" className="block text-xs font-medium text-slate-700">
               Free Gemini 3.8 Voice
@@ -326,23 +366,21 @@ export function StudioComposerPanel({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">Default Framing</label>
-            <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
-              {(['split', 'pip', 'full'] as PresenterFraming[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => onDefaultFramingChange(mode)}
-                  className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    defaultFraming === mode
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {mode === 'split' ? 'Split' : mode === 'pip' ? 'PiP' : 'Full'}
-                </button>
-              ))}
-            </div>
+            <label htmlFor="framing-select" className="block text-xs font-medium text-slate-700">
+              Presenter Stage Mode
+            </label>
+            <select
+              id="framing-select"
+              value={defaultFraming}
+              onChange={(e) => onDefaultFramingChange(e.target.value as PresenterFraming)}
+              className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              <option value="full-body-left">Full Body · Moving Left Side</option>
+              <option value="full-body-right">Full Body · Moving Right Side</option>
+              <option value="split">Split Stage Portrait</option>
+              <option value="pip">Picture-in-Picture Corner</option>
+              <option value="full">Full Portrait Close-Up</option>
+            </select>
           </div>
         </div>
 
@@ -501,8 +539,47 @@ export function StudioComposerPanel({
           </div>
         )}
 
+        {/* Video Language & Aspect Ratio Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+          <div className="space-y-1.5">
+            <label htmlFor="language-select" className="block text-xs font-medium text-slate-700">
+              Video Language
+            </label>
+            <select
+              id="language-select"
+              value={language}
+              onChange={(e) => onLanguageChange(e.target.value as VideoLanguage)}
+              className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              {VIDEO_LANGUAGE_OPTIONS.map((lang) => (
+                <option key={lang.id} value={lang.id}>
+                  {lang.label} {lang.nativeLabel !== lang.label ? `(${lang.nativeLabel})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label htmlFor="aspect-select" className="block text-xs font-medium text-slate-700">
+              Video Aspect Ratio
+            </label>
+            <select
+              id="aspect-select"
+              value={aspectRatio}
+              onChange={(e) => onAspectRatioChange(e.target.value as VideoAspectRatio)}
+              className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+            >
+              {VIDEO_ASPECT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label} · {opt.width}×{opt.height}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         {/* Production Settings Row */}
-        <div className="grid grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+        <div className="grid grid-cols-3 gap-3 pt-1">
           <div className="space-y-1">
             <label htmlFor="duration-select" className="block text-xs font-medium text-slate-600">
               Target Length

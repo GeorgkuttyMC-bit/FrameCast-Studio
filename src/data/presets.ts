@@ -1,4 +1,55 @@
-import { FaceLandmarks, PresenterPreset, VoicePersona } from '../types/studio';
+import { FaceLandmarks, HumanBodyPreset, PresenterPreset, VoicePersona } from '../types/studio';
+
+export const HUMAN_BODY_PRESETS: HumanBodyPreset[] = [
+  {
+    id: 'exec-male',
+    label: 'Executive Male (Navy Suit)',
+    outfitNote: 'Midnight navy blazer, white shirt & charcoal trousers',
+    imageUrl: '/src/assets/images/human_body_exec_male_1796720306548.jpg',
+    headCenterX: 0.5,
+    headCenterY: 0.132,
+    neckCutY: 0.194,
+    headWidthRatio: 0.215,
+    headHeightRatio: 0.162,
+    feetY: 0.96,
+  },
+  {
+    id: 'keynote-male',
+    label: 'Keynote Male (Smart Jacket)',
+    outfitNote: 'Slate casual jacket, black tee & navy trousers',
+    imageUrl: '/src/assets/images/human_body_keynote_male_1796720306900.jpg',
+    headCenterX: 0.502,
+    headCenterY: 0.126,
+    neckCutY: 0.19,
+    headWidthRatio: 0.218,
+    headHeightRatio: 0.162,
+    feetY: 0.96,
+  },
+  {
+    id: 'exec-female',
+    label: 'Executive Female (Charcoal Suit)',
+    outfitNote: 'Charcoal structured blazer & ivory silk blouse',
+    imageUrl: '/src/assets/images/human_body_exec_female_1796720308307.jpg',
+    headCenterX: 0.503,
+    headCenterY: 0.138,
+    neckCutY: 0.204,
+    headWidthRatio: 0.228,
+    headHeightRatio: 0.168,
+    feetY: 0.946,
+  },
+  {
+    id: 'broadcast-female',
+    label: 'Broadcast Female (Burgundy Blazer)',
+    outfitNote: 'Deep burgundy blazer, cream blouse & navy trousers',
+    imageUrl: '/src/assets/images/human_body_broadcast_female_1796720309265.jpg',
+    headCenterX: 0.504,
+    headCenterY: 0.166,
+    neckCutY: 0.23,
+    headWidthRatio: 0.224,
+    headHeightRatio: 0.165,
+    feetY: 0.956,
+  },
+];
 
 export const PRESENTER_PRESETS: PresenterPreset[] = [
   {
@@ -8,6 +59,7 @@ export const PRESENTER_PRESETS: PresenterPreset[] = [
     recommendedVoice: 'Kore',
     voiceStyle: 'Clear, poised executive news anchor with warm articulation',
     imageUrl: '/src/assets/images/presenter_elena_studio_1796712848880.jpg',
+    defaultBodyId: 'exec-female',
   },
   {
     id: 'marcus',
@@ -16,6 +68,7 @@ export const PRESENTER_PRESETS: PresenterPreset[] = [
     recommendedVoice: 'Charon',
     voiceStyle: 'Confident, measured studio educator with crisp pacing',
     imageUrl: '/src/assets/images/presenter_marcus_studio_1796712851630.jpg',
+    defaultBodyId: 'exec-male',
   },
   {
     id: 'priya',
@@ -24,6 +77,7 @@ export const PRESENTER_PRESETS: PresenterPreset[] = [
     recommendedVoice: 'Zephyr',
     voiceStyle: 'Approachable, modern product presenter with energetic clarity',
     imageUrl: '/src/assets/images/presenter_priya_studio_1796712850447.jpg',
+    defaultBodyId: 'broadcast-female',
   },
 ];
 

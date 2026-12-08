@@ -1,10 +1,19 @@
 import { AlertTriangle, CheckCircle2, Download, Film, RefreshCw } from 'lucide-react';
 import { ExportedVideoResult, ExportProgress } from '../engine/videoComposer';
-import { QualityReviewResult, StoryboardScene } from '../types/studio';
+import {
+  getVideoDimensions,
+  QualityReviewResult,
+  StoryboardScene,
+  VIDEO_LANGUAGE_OPTIONS,
+  VideoAspectRatio,
+  VideoLanguage,
+} from '../types/studio';
 
 interface ExportAndReviewPanelProps {
   projectTitle: string;
   scenes: StoryboardScene[];
+  aspectRatio: VideoAspectRatio;
+  language: VideoLanguage;
   qualityReview: QualityReviewResult | null;
   isReviewLoading: boolean;
   onRunQualityReview: () => void;
@@ -27,6 +36,8 @@ function formatBytes(bytes: number): string {
 export function ExportAndReviewPanel({
   projectTitle,
   scenes,
+  aspectRatio,
+  language,
   qualityReview,
   isReviewLoading,
   onRunQualityReview,
@@ -93,9 +104,9 @@ export function ExportAndReviewPanel({
       {/* Production Specification Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Output Resolution</div>
+          <div className="text-xs text-slate-500">Output Format ({aspectRatio})</div>
           <div className="font-mono text-lg font-semibold text-slate-900 tabular-nums mt-1">
-            1280 × 720 HD
+            {getVideoDimensions(aspectRatio).width} × {getVideoDimensions(aspectRatio).height}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">30 fps · H.264 / AAC</div>
         </div>
@@ -109,9 +120,10 @@ export function ExportAndReviewPanel({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Voiceover Tracks</div>
+          <div className="text-xs text-slate-500">Voice & Language</div>
           <div className="font-mono text-lg font-semibold text-slate-900 tabular-nums mt-1">
-            {voicedCount} / {scenes.length}
+            {voicedCount} / {scenes.length} ·{' '}
+            {VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English'}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">Gemini 3.8 TTS 24kHz WAV</div>
         </div>
@@ -168,11 +180,11 @@ export function ExportAndReviewPanel({
 
           {exportedVideo && (
             <div className="space-y-3 pt-2">
-              <div className="rounded-xl overflow-hidden bg-[#0B0F17] border border-slate-200">
+              <div className="rounded-xl overflow-hidden bg-[#0B0F17] border border-slate-200 flex items-center justify-center">
                 <video
                   controls
                   src={exportedVideo.blobUrl}
-                  className="w-full max-h-[480px] aspect-video mx-auto block"
+                  className="max-w-full max-h-[520px] mx-auto block"
                 />
               </div>
               <div className="text-xs text-slate-500">

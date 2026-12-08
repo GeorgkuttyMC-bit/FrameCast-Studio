@@ -14,10 +14,10 @@ interface PipelineBoardProps {
 
 const FREE_STACK_ROWS = [
   { component: 'Content & Script LLM', tool: 'Gemini 4 Hydrogen / 3.1 Flash Lite', tier: 'Free Tier API' },
-  { component: 'Storyboard & Visual Director', tool: 'Gemini 4 Hydrogen JSON Engine', tier: 'Free Tier API' },
-  { component: 'Presenter Face Tracking', tool: 'Gemini Vision Landmarks + Neural Mesh Canvas', tier: 'Free Tier + Local GPU' },
+  { component: 'Storyboard & Cinematographer', tool: 'Gemini 4 Hydrogen JSON Shot Director', tier: 'Free Tier API' },
+  { component: 'Full-Body & Face Animator', tool: 'Gemini Vision Landmarks + Multi-Viseme Full-Body Stage Rig', tier: 'Free Tier + Local GPU' },
   { component: 'Voice Synthesis (TTS)', tool: 'Gemini 3.8 Flash Lite TTS / Flash TTS (24kHz WAV)', tier: 'Free Tier API' },
-  { component: 'B-Roll & Slide Engine', tool: 'HD 1280x720 Canvas Motion Graphics', tier: 'Zero-Cost Browser Render' },
+  { component: 'AI B-Roll Video Agent', tool: 'Wikimedia Commons CC0 Video + Motion Visuals + 60fps Cinema Engine', tier: 'Free Public API + Local Render' },
   { component: 'Final Video Composer', tool: 'Web Audio + MediaRecorder + FFmpeg H.264 MP4', tier: 'Built-in Local Assembly' },
   { component: 'Quality Review Agent', tool: 'Gemini Validation (Lip-Sync, WPM, Visual Audit)', tier: 'Free Tier API' },
 ];

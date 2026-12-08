@@ -1,18 +1,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Pause, Play, RotateCcw, Subtitles, Volume2, VolumeX } from 'lucide-react';
-import { FaceLandmarks, PresenterFraming, StoryboardScene } from '../types/studio';
-import { renderCompositeFrame, VIDEO_HEIGHT, VIDEO_WIDTH } from '../engine/sceneRenderer';
-import { loadImageElement, sampleSpeechVisemes } from '../engine/videoComposer';
+import { HUMAN_BODY_PRESETS } from '../data/presets';
+import {
+  FaceLandmarks,
+  getVideoDimensions,
+  HumanBodyId,
+  PresenterFraming,
+  StoryboardScene,
+  VIDEO_LANGUAGE_OPTIONS,
+  VideoAspectRatio,
+  VideoLanguage,
+} from '../types/studio';
+import { renderCompositeFrame } from '../engine/sceneRenderer';
+import {
+  loadImageElement,
+  loadVideoElement,
+  sampleSpeechVisemes,
+  VisemeVector,
+} from '../engine/videoComposer';
 
 interface VideoMonitorProps {
   projectTitle: string;
   presenterName: string;
   presenterImageSrc: string;
+  humanBodyId: HumanBodyId;
   landmarks: FaceLandmarks;
   scenes: StoryboardScene[];
   activeSceneIndex: number;
   onSelectSceneIndex: (index: number) => void;
   defaultFraming: PresenterFraming;
+  aspectRatio: VideoAspectRatio;
+  language: VideoLanguage;
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
 }
@@ -28,16 +46,29 @@ export function VideoMonitor({
   projectTitle,
   presenterName,
   presenterImageSrc,
+  humanBodyId,
   landmarks,
   scenes,
   activeSceneIndex,
   onSelectSceneIndex,
   defaultFraming,
+  aspectRatio,
+  language,
   showSubtitles,
   onToggleSubtitles,
 }: VideoMonitorProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const presenterImgRef = useRef<HTMLImageElement | null>(null);
+  const bodyImgRef = useRef<HTMLImageElement | null>(null);
+  const bRollVideoRef = useRef<HTMLVideoElement | null>(null);
+  const bRollImageRef = useRef<HTMLImageElement | null>(null);
+
+  const { width: canvasW, height: canvasH } = useMemo(
+    () => getVideoDimensions(aspectRatio),
+    [aspectRatio]
+  );
+  const activeLanguageLabel =
+    VIDEO_LANGUAGE_OPTIONS.find((opt) => opt.id === language)?.label || 'English';
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isTestingLipSync, setIsTestingLipSync] = useState(false);
@@ -51,7 +82,13 @@ export function VideoMonitor({
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const playStartWallRef = useRef<number>(0);
-  const smoothVisemeRef = useRef({ jawOpen: 0, mouthWide: 0, energy: 0, browRaise: 0 });
+  const smoothVisemeRef = useRef<VisemeVector>({
+    jawOpen: 0,
+    mouthWide: 0,
+    lipRound: 0,
+    energy: 0,
+    browRaise: 0,
+  });
   const timeBufRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(new ArrayBuffer(128)));
   const freqBufRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(new ArrayBuffer(128)));
 
@@ -60,29 +97,30 @@ export function VideoMonitor({
     () => ({
       id: 'preview-idle',
       sceneNumber: 1,
-      title: 'Presenter Studio Preview',
+      title: 'Full-Body AI Video Stage',
       narration:
-        'Attach any presenter face photo and source document, then run the agent pipeline to synthesize your talking-avatar video.',
+        'Attach any presenter face photo and source document, then run the free agentic pipeline to synthesize your moving full-body presenter alongside content-matched B-roll videos.',
       emotion: 'warm',
       framing: defaultFraming,
       estimatedDurationSec: 8,
       visual: {
-        kind: 'architecture-flow',
-        kicker: 'Agentic Pipeline Ready',
-        headline: projectTitle || 'Presenter Video Studio',
-        subheadline: 'Free Gemini 4 Hydrogen + Gemini 3.8 TTS + Real-Time Facial Landmark Lip-Sync',
+        kind: 'ai-broll-video',
+        kicker: 'AI B-Roll Stage',
+        headline: projectTitle || 'Full-Body Presenter Studio',
+        subheadline: 'Realistic Facial Lip-Sync + Full-Body Side Stage + Free AI B-Roll Video',
         accentHex: '#3B82F6',
         backgroundMood: 'midnight',
         bullets: [],
         metrics: [],
         chartData: [],
-        flowNodes: [
-          { title: 'Content & Script Agent', subtitle: 'Extracts PDF, DOCX, PPTX, URL into a tight script' },
-          { title: 'Vision Landmark Agent', subtitle: 'Maps eyes, jaw, and lips on your presenter face photo' },
-          { title: 'Gemini 3.8 TTS & Composer', subtitle: 'Synthesizes 24kHz voiceover and assembles HD MP4' },
-        ],
+        flowNodes: [],
         bRollMotion: 'pulse-flow',
-        captionHighlight: 'Ready to animate your attached presenter face',
+        captionHighlight: 'Full-body presenter & AI-directed B-roll video ready',
+        videoSearchQuery: 'modern technology network',
+        fallbackVideoQuery: 'technology',
+        shotPrompt: 'Cinematic wide tracking shot of glowing neural network architecture and volumetric light beams',
+        cameraMotion: 'dolly-in',
+        bRollTheme: 'tech-network',
       },
     }),
     [defaultFraming, projectTitle]
@@ -131,6 +169,97 @@ export function VideoMonitor({
       cancelled = true;
     };
   }, [presenterImageSrc]);
+
+  // Load photorealistic AI full-body human character sprite whenever humanBodyId changes
+  useEffect(() => {
+    let cancelled = false;
+    const preset = HUMAN_BODY_PRESETS.find((b) => b.id === humanBodyId) || HUMAN_BODY_PRESETS[0];
+    loadImageElement(preset.imageUrl)
+      .then((img) => {
+        if (!cancelled) {
+          bodyImgRef.current = img;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          bodyImgRef.current = null;
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [humanBodyId]);
+
+  // Load & auto-play active scene AI B-Roll video (or high-res motion photo)
+  const bRollVideoUrl = currentScene.visual.bRollMedia?.videoUrl;
+  const bRollImageUrl =
+    currentScene.visual.bRollMedia?.imageUrl || currentScene.visual.bRollMedia?.posterUrl;
+
+  useEffect(() => {
+    let cancelled = false;
+    let loadedVid: HTMLVideoElement | null = null;
+
+    // Clear previous scene media cleanly before switching
+    if (bRollVideoRef.current) {
+      try {
+        bRollVideoRef.current.pause();
+        bRollVideoRef.current.removeAttribute('src');
+        bRollVideoRef.current.load();
+      } catch {
+        // Ignore cleanup errors
+      }
+      bRollVideoRef.current = null;
+    }
+    bRollImageRef.current = null;
+
+    if (bRollImageUrl) {
+      loadImageElement(bRollImageUrl)
+        .then((img) => {
+          if (!cancelled) {
+            bRollImageRef.current = img;
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            bRollImageRef.current = null;
+          }
+        });
+    }
+
+    if (bRollVideoUrl) {
+      loadVideoElement(bRollVideoUrl)
+        .then((vid) => {
+          if (cancelled) {
+            vid.pause();
+            vid.removeAttribute('src');
+            vid.load();
+            return;
+          }
+          loadedVid = vid;
+          bRollVideoRef.current = vid;
+          vid.currentTime = 0;
+          vid.play().catch(() => {});
+        })
+        .catch(() => {
+          if (!cancelled) {
+            bRollVideoRef.current = null;
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      if (loadedVid) {
+        try {
+          loadedVid.pause();
+          loadedVid.removeAttribute('src');
+          loadedVid.load();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [bRollVideoUrl, bRollImageUrl]);
 
   const stopAudioSource = useCallback(() => {
     if (activeSourceRef.current) {
@@ -280,13 +409,16 @@ export function VideoMonitor({
           projectTitle: projectTitle || 'FrameCast Studio',
           presenterName,
           presenterImage: presenterImgRef.current,
+          bodyImage: bodyImgRef.current,
+          bodyId: humanBodyId,
           landmarks,
-          sceneElapsedSec: isPlaying ? localElapsed : Math.min(currentDuration, 1.8),
+          sceneElapsedSec: isPlaying ? localElapsed : wallSec % currentDuration,
           sceneDurationSec: currentDuration,
           speechAnim: {
             timeSec: wallSec,
             jawOpen: v.jawOpen,
             mouthWide: v.mouthWide,
+            lipRound: v.lipRound,
             energy: v.energy,
             browRaise: v.browRaise,
             isSpeaking: isPlaying || isTestingLipSync,
@@ -294,6 +426,8 @@ export function VideoMonitor({
             showLandmarkOverlay: showLandmarkMesh,
           },
           showSubtitles,
+          bRollVideo: bRollVideoRef.current,
+          bRollImage: bRollImageRef.current,
         });
       }
       rafId = requestAnimationFrame(loop);
@@ -305,6 +439,7 @@ export function VideoMonitor({
     currentScene,
     currentDuration,
     effectiveScenes.length,
+    humanBodyId,
     isPlaying,
     isTestingLipSync,
     landmarks,
@@ -346,14 +481,22 @@ export function VideoMonitor({
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-      {/* Studio Monitor Viewport */}
-      <div className="relative bg-[#0B0F17] aspect-video w-full overflow-hidden">
-        <canvas
-          ref={canvasRef}
-          width={VIDEO_WIDTH}
-          height={VIDEO_HEIGHT}
-          className="w-full h-full object-contain block"
-        />
+      {/* Studio Monitor Viewport — adapts gracefully to 16:9, 9:16, 1:1, and 4:5 */}
+      <div className="relative bg-[#0B0F17] w-full flex items-center justify-center overflow-hidden">
+        <div
+          className="w-full flex items-center justify-center"
+          style={{
+            aspectRatio: `${canvasW} / ${canvasH}`,
+            maxHeight: aspectRatio === '16:9' ? undefined : '540px',
+          }}
+        >
+          <canvas
+            ref={canvasRef}
+            width={canvasW}
+            height={canvasH}
+            className="max-w-full max-h-full w-auto h-full object-contain block"
+          />
+        </div>
       </div>
 
       {/* Transport & Timeline Controls */}
@@ -442,12 +585,14 @@ export function VideoMonitor({
 
         {/* Multi-Scene Narration Timeline Track */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span className="truncate">
               Narration Timeline · Scene {currentScene.sceneNumber} of {effectiveScenes.length} ·{' '}
               {currentScene.title}
             </span>
-            <span className="font-mono tabular-nums">
+            <span className="font-mono tabular-nums whitespace-nowrap">
+              {aspectRatio} · {activeLanguageLabel} ·{' '}
+              {currentScene.visual.bRollMedia?.sourceLabel || 'AI Motion Cinema'} ·{' '}
               {currentScene.audioDataUrl ? '24kHz WAV synced' : 'Preview mode'}
             </span>
           </div>

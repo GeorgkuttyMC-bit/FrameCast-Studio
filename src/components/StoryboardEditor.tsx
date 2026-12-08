@@ -1,15 +1,19 @@
-import { Play, RefreshCw, Volume2 } from 'lucide-react';
+import { Film, Play, RefreshCw, Volume2 } from 'lucide-react';
 import { PresenterFraming, SceneVisualKind, StoryboardScene } from '../types/studio';
 
 interface StoryboardEditorProps {
   scenes: StoryboardScene[];
+  bRollLoadingSceneId: string | null;
   onUpdateScene: (sceneId: string, patch: Partial<StoryboardScene>) => void;
   onRegenerateSceneVoice: (sceneId: string) => void;
+  onRegenerateSceneBRoll: (sceneId: string) => void;
   onPreviewSceneInStudio: (index: number) => void;
   onGoToStudio: () => void;
 }
 
 const VISUAL_KIND_LABELS: { value: SceneVisualKind; label: string }[] = [
+  { value: 'ai-broll-video', label: 'AI B-Roll Video' },
+  { value: 'cinematic-motion', label: 'AI Motion Cinema' },
   { value: 'slide-bullets', label: 'Executive Slide' },
   { value: 'data-chart', label: 'Animated Data Chart' },
   { value: 'architecture-flow', label: 'Architecture Flow' },
@@ -20,8 +24,10 @@ const VISUAL_KIND_LABELS: { value: SceneVisualKind; label: string }[] = [
 
 export function StoryboardEditor({
   scenes,
+  bRollLoadingSceneId,
   onUpdateScene,
   onRegenerateSceneVoice,
+  onRegenerateSceneBRoll,
   onPreviewSceneInStudio,
   onGoToStudio,
 }: StoryboardEditorProps) {
@@ -30,7 +36,7 @@ export function StoryboardEditor({
       <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4">
         <h2 className="text-lg font-semibold text-slate-900">No storyboard scenes generated yet</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
-          Add source content and a presenter face in the Studio view, then run the agentic pipeline to generate editable scenes, slides, and voice tracks.
+          Add source content and a presenter face in the Studio view, then run the agentic pipeline to generate editable scenes, AI B-roll videos, and voice tracks.
         </p>
         <button
           type="button"
@@ -48,10 +54,10 @@ export function StoryboardEditor({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            Storyboard & Scene Script Editor
+            Storyboard, AI B-Roll & Scene Script Editor
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Fine-tune narration lines, presenter camera framing, and HD visual asset layouts. Re-synthesize voice for any edited scene individually.
+            Fine-tune narration lines, full-body presenter stage side, and content-matched B-roll video queries. Re-fetch B-roll or re-voice any scene individually.
           </p>
         </div>
         <div className="text-xs font-mono text-slate-600 tabular-nums">
@@ -67,6 +73,8 @@ export function StoryboardEditor({
         {scenes.map((scene, idx) => {
           const wordCount = scene.narration.trim().split(/\s+/).filter(Boolean).length;
           const dur = scene.actualAudioDurationSec || scene.estimatedDurationSec || 6;
+          const isFetchingBRoll = bRollLoadingSceneId === scene.id;
+          const bRollSource = scene.visual.bRollMedia?.sourceLabel || 'AI-Directed Motion Cinema Engine';
 
           return (
             <article
@@ -75,7 +83,7 @@ export function StoryboardEditor({
             >
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <span className="font-mono font-semibold text-blue-600 tabular-nums">
                       Scene 0{scene.sceneNumber}
                     </span>
@@ -85,6 +93,8 @@ export function StoryboardEditor({
                     <span className="font-mono tabular-nums">{wordCount} words</span>
                     <span aria-hidden="true">·</span>
                     <span>{scene.audioDataUrl ? 'Voice synced' : 'Voice pending'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="truncate">{bRollSource}</span>
                   </div>
                   <h2 className="text-base font-semibold text-slate-900 mt-1">{scene.title}</h2>
                 </div>
@@ -134,7 +144,7 @@ export function StoryboardEditor({
                   )}
                 </div>
 
-                {/* Framing & Visual Controls */}
+                {/* Framing & AI B-Roll Controls */}
                 <div className="lg:col-span-5 space-y-3">
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
@@ -148,6 +158,8 @@ export function StoryboardEditor({
                         }
                         className="w-full px-2.5 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                       >
+                        <option value="full-body-left">Full Body · Moving Left</option>
+                        <option value="full-body-right">Full Body · Moving Right</option>
                         <option value="split">Split Stage</option>
                         <option value="pip">Picture-in-Picture</option>
                         <option value="full">Full Presenter</option>
@@ -156,7 +168,7 @@ export function StoryboardEditor({
 
                     <div className="space-y-1">
                       <label className="block text-xs font-medium text-slate-700">
-                        Visual Asset Layout
+                        Content Screen Mode
                       </label>
                       <select
                         value={scene.visual.kind}
@@ -178,7 +190,40 @@ export function StoryboardEditor({
 
                   <div className="space-y-1">
                     <label className="block text-xs font-medium text-slate-700">
-                      On-Screen Visual Headline
+                      AI B-Roll Video Subject Query
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={scene.visual.videoSearchQuery || ''}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: { ...scene.visual, videoSearchQuery: e.target.value },
+                          })
+                        }
+                        placeholder="e.g. solar panels energy, robotics lab"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => onRegenerateSceneBRoll(scene.id)}
+                        disabled={isFetchingBRoll}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Film className={`w-3.5 h-3.5 ${isFetchingBRoll ? 'animate-spin' : ''}`} />
+                        <span>{isFetchingBRoll ? 'Matching...' : 'Fetch Video'}</span>
+                      </button>
+                    </div>
+                    {scene.visual.bRollMedia?.title && (
+                      <p className="text-[11px] text-slate-500 truncate">
+                        Active clip: {scene.visual.bRollMedia.title}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Chapter Lower-Third Title
                     </label>
                     <input
                       type="text"
@@ -186,22 +231,6 @@ export function StoryboardEditor({
                       onChange={(e) =>
                         onUpdateScene(scene.id, {
                           visual: { ...scene.visual, headline: e.target.value },
-                        })
-                      }
-                      className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Subheadline / Supporting Line
-                    </label>
-                    <input
-                      type="text"
-                      value={scene.visual.subheadline}
-                      onChange={(e) =>
-                        onUpdateScene(scene.id, {
-                          visual: { ...scene.visual, subheadline: e.target.value },
                         })
                       }
                       className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
