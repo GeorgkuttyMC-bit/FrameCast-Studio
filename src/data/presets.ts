@@ -12,6 +12,10 @@ export const HUMAN_BODY_PRESETS: HumanBodyPreset[] = [
     headWidthRatio: 0.215,
     headHeightRatio: 0.162,
     feetY: 0.96,
+    hipY: 0.545,
+    shoulderY: 0.235,
+    gestureHandX: 0.59,
+    gestureHandY: 0.41,
   },
   {
     id: 'keynote-male',
@@ -24,6 +28,10 @@ export const HUMAN_BODY_PRESETS: HumanBodyPreset[] = [
     headWidthRatio: 0.218,
     headHeightRatio: 0.162,
     feetY: 0.96,
+    hipY: 0.535,
+    shoulderY: 0.228,
+    gestureHandX: 0.62,
+    gestureHandY: 0.365,
   },
   {
     id: 'exec-female',
@@ -36,6 +44,10 @@ export const HUMAN_BODY_PRESETS: HumanBodyPreset[] = [
     headWidthRatio: 0.228,
     headHeightRatio: 0.168,
     feetY: 0.946,
+    hipY: 0.525,
+    shoulderY: 0.24,
+    gestureHandX: 0.56,
+    gestureHandY: 0.425,
   },
   {
     id: 'broadcast-female',
@@ -48,6 +60,10 @@ export const HUMAN_BODY_PRESETS: HumanBodyPreset[] = [
     headWidthRatio: 0.224,
     headHeightRatio: 0.165,
     feetY: 0.956,
+    hipY: 0.545,
+    shoulderY: 0.262,
+    gestureHandX: 0.615,
+    gestureHandY: 0.372,
   },
 ];
 

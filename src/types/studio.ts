@@ -90,6 +90,10 @@ export interface HumanBodyPreset {
   headWidthRatio: number;
   headHeightRatio: number;
   feetY: number;
+  hipY: number;
+  shoulderY: number;
+  gestureHandX: number;
+  gestureHandY: number;
 }
 
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';

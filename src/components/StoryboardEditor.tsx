@@ -158,8 +158,8 @@ export function StoryboardEditor({
                         }
                         className="w-full px-2.5 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                       >
-                        <option value="full-body-left">Full Body · Moving Left</option>
-                        <option value="full-body-right">Full Body · Moving Right</option>
+                        <option value="full-body-left">VR Spatial · Enter Left</option>
+                        <option value="full-body-right">VR Spatial · Enter Right</option>
                         <option value="split">Split Stage</option>
                         <option value="pip">Picture-in-Picture</option>
                         <option value="full">Full Presenter</option>

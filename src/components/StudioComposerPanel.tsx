@@ -158,8 +158,10 @@ export function StudioComposerPanel({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        const cleanName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
-        onUploadFaceDataUrl(reader.result, cleanName || 'Custom Presenter');
+        const rawBase = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+        const looksLikeCameraId = /^(img|pxl|dsc|vid|screenshot|\d[\d\s]*)/i.test(rawBase);
+        const cleanName = !rawBase || looksLikeCameraId ? 'Studio Presenter' : rawBase;
+        onUploadFaceDataUrl(reader.result, cleanName);
       }
     };
     reader.readAsDataURL(file);
@@ -375,8 +377,8 @@ export function StudioComposerPanel({
               onChange={(e) => onDefaultFramingChange(e.target.value as PresenterFraming)}
               className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
             >
-              <option value="full-body-left">Full Body · Moving Left Side</option>
-              <option value="full-body-right">Full Body · Moving Right Side</option>
+              <option value="full-body-left">VR Spatial · Walk Into Content (Left)</option>
+              <option value="full-body-right">VR Spatial · Walk Into Content (Right)</option>
               <option value="split">Split Stage Portrait</option>
               <option value="pip">Picture-in-Picture Corner</option>
               <option value="full">Full Portrait Close-Up</option>

@@ -4,14 +4,43 @@ import {
   drawFeatheredAnimatedHead,
   parseHexToRgb,
   rgbStr,
+  sampleUploadedFaceColorProfile,
   SpeechAnimationState,
 } from './faceAnimator';
+
+export interface VRPresenterPose {
+  /** Horizontal presenter floor anchor X in canvas pixels */
+  footCenterX: number;
+  /** Vertical presenter floor Y (shifts up smoothly as presenter steps deeper into VR space) */
+  floorY: number;
+  /** 3D depth inside VR world: 0 = close foreground near viewer, 1 = deep inside VR content */
+  zDepth: number;
+  /** Perspective scale derived from zDepth */
+  depthScale: number;
+  /** Instantaneous walking speed 0..1 */
+  walkSpeed: number;
+  /** Accumulated gait stride phase in radians (pauses cleanly when standing still) */
+  stridePhase: number;
+  /** Which side the presenter is facing to explain VR content: +1 = facing right, -1 = facing left */
+  facingDir: 1 | -1;
+  /** 0..1 how strongly presenter is turned/gazing into the VR content vs. looking at camera */
+  gazeAtContent: number;
+  /** 0..1 explanatory hand gesture intensity synced to voice & VR choreography */
+  gestureIntensity: number;
+  /** Active VR spatial callout index (0, 1, or 2) the presenter is currently explaining */
+  activeCalloutIndex: number;
+  /** Subtle camera parallax offsets for the 360° VR backdrop */
+  vrCameraParallaxX: number;
+  vrCameraParallaxY: number;
+  vrCameraZoom: number;
+}
 
 export interface FullBodyStageOptions {
   side: 'left' | 'right';
   stageWidth: number;
   stageHeight: number;
   sceneElapsedSec: number;
+  sceneDurationSec?: number;
   accentHex: string;
   presenterName: string;
   presenterImage: HTMLImageElement | null;
@@ -19,52 +48,197 @@ export interface FullBodyStageOptions {
   bodyId?: HumanBodyId;
   landmarks: FaceLandmarks;
   speechAnim: SpeechAnimationState;
-  anchorX?: number;
-  floorY?: number;
-  lateralTravel?: number;
+  vrPose?: VRPresenterPose;
+  vrTargetPoint?: { x: number; y: number } | null;
   bodyScale?: number;
+  bottomReservePx?: number;
 }
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-// Cache of chroma-keyed, green-spill-suppressed, skin-harmonized photorealistic human body sprites
-const keyedBodyCache = new Map<string, HTMLCanvasElement>();
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
 
 /**
- * Extracts a photorealistic AI-generated full-body human presenter photograph from its
- * uniform chroma-key green screen, suppresses edge green spill, cleanly feathers out the
- * stock head above the collar line, and subtly harmonizes neck/hand skin tone to match
- * the user's attached face photo!
+ * Computes a realistic multi-phase VR walkthrough choreography for the presenter:
+ *  Phase 1 (0%–22%): Walks naturally from the side DEEPER INTO the VR content scene.
+ *  Phase 2 (22%–72%): Moves organically inside the VR world beside floating spatial callouts,
+ *                     turning slightly to look and gesture toward each point while explaining.
+ *  Phase 3 (72%–100%): Steps forward closer toward the camera to deliver the takeaway directly.
  */
-function getKeyedHumanBodySprite(
+export function computeVRPresenterPose(
+  side: 'left' | 'right',
+  stageWidth: number,
+  stageHeight: number,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  energy: number,
+  isSpeaking: boolean,
+  bottomReservePx = 42
+): VRPresenterPose {
+  const dur = Math.max(4, sceneDurationSec);
+  const p = clamp((sceneElapsedSec % dur) / dur, 0, 1);
+  const aspect = stageWidth / Math.max(1, stageHeight);
+  const isVertical = aspect < 0.92;
+  const dir: 1 | -1 = side === 'left' ? 1 : -1;
+
+  const startNormX = side === 'left' ? (isVertical ? 0.34 : 0.19) : isVertical ? 0.66 : 0.81;
+  const deepNormX1 = side === 'left' ? (isVertical ? 0.44 : 0.31) : isVertical ? 0.56 : 0.69;
+  const deepNormX2 = side === 'left' ? (isVertical ? 0.52 : 0.38) : isVertical ? 0.48 : 0.62;
+  const closeNormX = side === 'left' ? (isVertical ? 0.44 : 0.27) : isVertical ? 0.56 : 0.73;
+
+  const enterBlend = smoothstep(0.0, 0.22, p);
+  const glideBlend = smoothstep(0.38, 0.58, p);
+  const returnBlend = smoothstep(0.72, 0.92, p);
+
+  let normX = startNormX + (deepNormX1 - startNormX) * enterBlend;
+  normX += (deepNormX2 - deepNormX1) * glideBlend;
+  normX += (closeNormX - deepNormX2) * returnBlend;
+  normX += Math.sin(sceneElapsedSec * 0.52) * 0.009;
+
+  const enterDepth = smoothstep(0.02, 0.24, p);
+  const deeperMid = smoothstep(0.42, 0.6, p) * 0.1;
+  const stepForward = smoothstep(0.7, 0.92, p);
+  const zDepth = clamp(0.14 + enterDepth * 0.58 + deeperMid - stepForward * 0.66, 0.05, 0.9);
+
+  const dt = 0.08;
+  const pNext = clamp(((sceneElapsedSec + dt) % dur) / dur, 0, 1);
+  const eNext = smoothstep(0.0, 0.22, pNext);
+  const gNext = smoothstep(0.38, 0.58, pNext);
+  const rNext = smoothstep(0.72, 0.92, pNext);
+  const normXNext =
+    startNormX +
+    (deepNormX1 - startNormX) * eNext +
+    (deepNormX2 - deepNormX1) * gNext +
+    (closeNormX - deepNormX2) * rNext;
+  const zNext = clamp(
+    0.14 +
+      smoothstep(0.02, 0.24, pNext) * 0.58 +
+      smoothstep(0.42, 0.6, pNext) * 0.1 -
+      smoothstep(0.7, 0.92, pNext) * 0.66,
+    0.05,
+    0.9
+  );
+
+  const rawVel = Math.hypot((normXNext - normX) * 4.2, (zNext - zDepth) * 1.3) / dt;
+  const walkSpeed = clamp(rawVel * 1.18, 0, 1);
+
+  const stridePhase =
+    enterBlend * Math.PI * 3.0 +
+    glideBlend * Math.PI * 2.0 +
+    returnBlend * Math.PI * 3.0 +
+    sceneElapsedSec * 0.25;
+
+  const nearFloorY = stageHeight - bottomReservePx;
+  const maxDepthRise = isVertical ? stageHeight * 0.055 : stageHeight * 0.11;
+  const floorY = nearFloorY - zDepth * maxDepthRise;
+  const depthScale = 1.04 - zDepth * 0.2;
+
+  const activeCalloutIndex = p < 0.36 ? 0 : p < 0.72 ? 1 : 2;
+
+  const explainWindow = smoothstep(0.1, 0.25, p) * (1 - smoothstep(0.72, 0.86, p));
+  const periodicLookBack = 0.5 + 0.5 * Math.sin(sceneElapsedSec * 1.1);
+  const gazeAtContent = clamp(explainWindow * (0.42 + periodicLookBack * 0.48), 0, 1);
+
+  const baseExplainGesture = explainWindow * 0.5;
+  const voiceGesture = isSpeaking ? 0.25 + energy * 0.75 : 0.1;
+  const gestureIntensity = clamp(baseExplainGesture * 0.5 + voiceGesture * 0.7, 0, 1);
+
+  const vrCameraParallaxX = -(normX - 0.5) * 0.075;
+  const vrCameraParallaxY = (zDepth - 0.42) * 0.035;
+  const vrCameraZoom = 1.07 + zDepth * 0.1;
+
+  return {
+    footCenterX: normX * stageWidth,
+    floorY,
+    zDepth,
+    depthScale,
+    walkSpeed,
+    stridePhase,
+    facingDir: dir,
+    gazeAtContent,
+    gestureIntensity,
+    activeCalloutIndex,
+    vrCameraParallaxX,
+    vrCameraParallaxY,
+    vrCameraZoom,
+  };
+}
+
+interface ArticulatedHumanSprites {
+  full: HTMLCanvasElement;
+  upper: HTMLCanvasElement;
+  leftLeg: HTMLCanvasElement;
+  rightLeg: HTMLCanvasElement;
+  width: number;
+  height: number;
+}
+
+const articulatedSpriteCache = new Map<string, ArticulatedHumanSprites>();
+
+/**
+ * Extracts a high-resolution (620px) photorealistic AI full-body human studio photograph from
+ * chroma-key green, performs edge green-spill decontamination, preserves the natural photographic
+ * neck & collar cleanly up to the jawline, transfers the user's exact sampled face skin tone &
+ * luminance onto the photographic neck and hands, applies unified studio color grading, and
+ * splits cleanly into overlapping articulated upper-body + left-leg + right-leg sprites!
+ */
+function getArticulatedHumanSprites(
   bodyImg: HTMLImageElement,
   spec: HumanBodyPreset,
-  targetSkinHex: string
-): HTMLCanvasElement | null {
+  targetSkinRgb: [number, number, number]
+): ArticulatedHumanSprites | null {
   if (!bodyImg.complete || bodyImg.naturalWidth === 0 || bodyImg.naturalHeight === 0) {
     return null;
   }
 
-  const cacheKey = `${spec.id}::${bodyImg.src}::${targetSkinHex.toLowerCase()}`;
-  const existing = keyedBodyCache.get(cacheKey);
+  const skinKey = `${Math.round(targetSkinRgb[0] / 4)}_${Math.round(targetSkinRgb[1] / 4)}_${Math.round(targetSkinRgb[2] / 4)}`;
+  const cacheKey = `${spec.id}::${bodyImg.src}::${skinKey}`;
+  const existing = articulatedSpriteCache.get(cacheKey);
   if (existing) return existing;
 
-  const spriteW = 460;
+  const spriteW = 620;
   const spriteH = Math.round((bodyImg.naturalHeight / bodyImg.naturalWidth) * spriteW);
-  const off = document.createElement('canvas');
-  off.width = spriteW;
-  off.height = spriteH;
-  const octx = off.getContext('2d', { willReadFrequently: true });
-  if (!octx) return null;
 
-  octx.drawImage(bodyImg, 0, 0, spriteW, spriteH);
+  const fullCanvas = document.createElement('canvas');
+  fullCanvas.width = spriteW;
+  fullCanvas.height = spriteH;
+  const fctx = fullCanvas.getContext('2d', { willReadFrequently: true });
+  if (!fctx) return null;
+
+  fctx.imageSmoothingEnabled = true;
+  fctx.imageSmoothingQuality = 'high';
+  fctx.drawImage(bodyImg, 0, 0, spriteW, spriteH);
+
+  const upperCanvas = document.createElement('canvas');
+  upperCanvas.width = spriteW;
+  upperCanvas.height = spriteH;
+  const uctx = upperCanvas.getContext('2d');
+
+  const leftLegCanvas = document.createElement('canvas');
+  leftLegCanvas.width = spriteW;
+  leftLegCanvas.height = spriteH;
+  const lctx = leftLegCanvas.getContext('2d');
+
+  const rightLegCanvas = document.createElement('canvas');
+  rightLegCanvas.width = spriteW;
+  rightLegCanvas.height = spriteH;
+  const rctx = rightLegCanvas.getContext('2d');
+
+  if (!uctx || !lctx || !rctx) return null;
 
   try {
-    const imgData = octx.getImageData(0, 0, spriteW, spriteH);
+    const imgData = fctx.getImageData(0, 0, spriteW, spriteH);
     const d = imgData.data;
-    const targetSkin = parseHexToRgb(targetSkinHex, [214, 174, 150]);
+
+    // Reference luminance of the stock photographic skin (~188) so we preserve real hand shading & highlights
+    const targetSkinLum =
+      targetSkinRgb[0] * 0.299 + targetSkinRgb[1] * 0.587 + targetSkinRgb[2] * 0.114;
+    const stockRefLum = 182;
 
     const neckCutPx = spec.neckCutY * spriteH;
     const headCxPx = spec.headCenterX * spriteW;
@@ -78,14 +252,14 @@ function getKeyedHumanBodySprite(
         let b = d[idx + 2];
         let alpha = 255;
 
-        // 1. Broadcast Chroma-Key Green Removal + Spill Suppression
+        // 1. Studio Broadcast Chroma-Key Green Removal + Clean Edge Spill Decontamination
         const maxRB = Math.max(r, b);
         const greenExcess = g - maxRB;
-        if (greenExcess > 18 && g > 68) {
-          if (greenExcess >= 56) {
+        if (greenExcess > 16 && g > 64) {
+          if (greenExcess >= 52) {
             alpha = 0;
           } else {
-            const t = (greenExcess - 18) / (56 - 18);
+            const t = (greenExcess - 16) / (52 - 16);
             alpha = Math.round(255 * (1 - t * t));
           }
         }
@@ -95,54 +269,65 @@ function getKeyedHumanBodySprite(
           continue;
         }
 
-        // Remove subtle green studio bounce light along hair/blazer/shoe contours
-        if (g > maxRB + 3) {
-          const spill = (g - maxRB) * 0.85;
+        // Neutralize green bounce light along blazer edges, sleeves, and shoes
+        if (g > maxRB + 2) {
+          const spill = (g - maxRB) * 0.92;
           g = Math.max(0, Math.round(g - spill));
-          // Slightly warm compensated dark edges so jacket borders stay rich navy/charcoal
-          r = Math.min(255, Math.round(r + spill * 0.14));
-          b = Math.min(255, Math.round(b + spill * 0.18));
+          r = Math.min(255, Math.round(r + spill * 0.12));
+          b = Math.min(255, Math.round(b + spill * 0.16));
         }
 
-        // 2. Clean Collar-Up Stock Head Fade-Out
-        // Keeps the real photographic collar, lapels, chest, gesturing hands, trousers & shoes,
-        // while seamlessly removing the stock character's head/hair so the user's attached face & hair mount cleanly!
-        if (y < neckCutPx + 14) {
+        // 2. Clean Anatomical Collar-Up Stock Head Fade-Out
+        // Preserves the real photographic lower neck cylinder right inside the shirt collar
+        // while removing the stock head & hair completely above the jaw!
+        if (y < neckCutPx + 18) {
           const dxFromNeck = Math.abs(x - headCxPx) / spriteW;
-          // Preserve central lower-neck skin right inside the shirt collar V-zone
-          const insideCollarNeck = y > neckCutPx - 12 && dxFromNeck < 0.068;
-          if (!insideCollarNeck) {
+          const insideNeckColumn = y > neckCutPx - 26 && dxFromNeck < 0.062;
+          if (!insideNeckColumn) {
             if (y <= neckCutPx - 14) {
               alpha = 0;
             } else {
-              const fade = clamp((y - (neckCutPx - 14)) / 28, 0, 1);
+              const fade = clamp((y - (neckCutPx - 14)) / 30, 0, 1);
               alpha = Math.round(alpha * fade * fade);
             }
           } else {
-            const neckFade = clamp((y - (neckCutPx - 12)) / 18, 0, 1);
-            alpha = Math.round(alpha * neckFade);
+            // Smooth top of preserved photographic neck right behind the user's jawline
+            const neckTopFade = clamp((y - (neckCutPx - 26)) / 22, 0, 1);
+            alpha = Math.round(alpha * neckTopFade);
           }
         }
 
-        // 3. Subtle Skin-Tone Harmonization on visible photographic neck & hands
-        // Detects warm photographic skin tones and nudges ~38% toward the attached face's skinToneHex
+        // 3. Photorealistic Skin-Tone & Luminance Transfer on visible neck & hands!
+        // Preserves real 3D hand/finger shadows and knuckle speculars while matching the attached face's exact skin tone!
         if (
-          alpha > 40 &&
-          ny > spec.neckCutY - 0.03 &&
+          alpha > 32 &&
+          ny > spec.neckCutY - 0.05 &&
           ny < 0.64 &&
-          r > 92 &&
-          g > 52 &&
-          b > 34 &&
-          r > g + 8 &&
-          g > b + 4 &&
-          r - b > 16 &&
-          r - b < 115
+          r > 88 &&
+          g > 48 &&
+          b > 32 &&
+          r > g + 6 &&
+          g > b + 3 &&
+          r - b > 14 &&
+          r - b < 118
         ) {
-          const mix = 0.36;
-          r = Math.round(r * (1 - mix) + targetSkin[0] * mix);
-          g = Math.round(g * (1 - mix) + targetSkin[1] * mix);
-          b = Math.round(b * (1 - mix) + targetSkin[2] * mix);
+          const pxLum = r * 0.299 + g * 0.587 + b * 0.114;
+          const shadeRatio = clamp(pxLum / stockRefLum, 0.52, 1.24);
+          const matchedR = clamp(targetSkinRgb[0] * shadeRatio, 0, 255);
+          const matchedG = clamp(targetSkinRgb[1] * shadeRatio, 0, 255);
+          const matchedB = clamp(targetSkinRgb[2] * shadeRatio, 0, 255);
+
+          // Blend 76% toward the user's true skin tone so neck & hands look unmistakably like the same person!
+          const mix = targetSkinLum < 155 ? 0.8 : 0.72;
+          r = Math.round(r * (1 - mix) + matchedR * mix);
+          g = Math.round(g * (1 - mix) + matchedG * mix);
+          b = Math.round(b * (1 - mix) + matchedB * mix);
         }
+
+        // 4. Unified Filmic Studio Lighting Grade (slightly grounds bright daylight photo into dark VR stage)
+        r = clamp(Math.round(r * 0.9), 0, 255);
+        g = clamp(Math.round(g * 0.91), 0, 255);
+        b = clamp(Math.round(b * 0.94), 0, 255);
 
         d[idx] = r;
         d[idx + 1] = g;
@@ -151,24 +336,100 @@ function getKeyedHumanBodySprite(
       }
     }
 
-    octx.putImageData(imgData, 0, 0);
+    fctx.putImageData(imgData, 0, 0);
+
+    // Split cleanly into 3 feathered overlapping anatomical layers: Upper Body + Left Leg + Right Leg
+    const upperData = new ImageData(new Uint8ClampedArray(d), spriteW, spriteH);
+    const leftData = new ImageData(new Uint8ClampedArray(d), spriteW, spriteH);
+    const rightData = new ImageData(new Uint8ClampedArray(d), spriteW, spriteH);
+
+    const hipPx = spec.hipY * spriteH;
+    const featherY = 32;
+    const midX = spriteW * 0.5;
+    const featherX = 11;
+
+    for (let y = 0; y < spriteH; y++) {
+      const upperMask = 1 - smoothstep(hipPx - featherY * 0.4, hipPx + featherY * 0.8, y);
+      const legMaskY = smoothstep(hipPx - featherY * 0.85, hipPx + featherY * 0.25, y);
+
+      for (let x = 0; x < spriteW; x++) {
+        const idx = (y * spriteW + x) * 4;
+        const baseA = d[idx + 3];
+        if (baseA === 0) continue;
+
+        upperData.data[idx + 3] = Math.round(baseA * upperMask);
+
+        const leftMaskX = 1 - smoothstep(midX - featherX, midX + featherX, x);
+        const rightMaskX = smoothstep(midX - featherX, midX + featherX, x);
+
+        leftData.data[idx + 3] = Math.round(baseA * legMaskY * leftMaskX);
+        rightData.data[idx + 3] = Math.round(baseA * legMaskY * rightMaskX);
+      }
+    }
+
+    uctx.putImageData(upperData, 0, 0);
+    lctx.putImageData(leftData, 0, 0);
+    rctx.putImageData(rightData, 0, 0);
   } catch {
-    // If pixel manipulation is unavailable, return unkeyed offscreen canvas safely
+    uctx.drawImage(fullCanvas, 0, 0);
   }
 
-  // Keep cache bounded
-  if (keyedBodyCache.size > 12) {
-    const firstKey = keyedBodyCache.keys().next().value;
-    if (firstKey) keyedBodyCache.delete(firstKey);
+  const bundle: ArticulatedHumanSprites = {
+    full: fullCanvas,
+    upper: upperCanvas,
+    leftLeg: leftLegCanvas,
+    rightLeg: rightLegCanvas,
+    width: spriteW,
+    height: spriteH,
+  };
+
+  if (articulatedSpriteCache.size > 10) {
+    const firstKey = articulatedSpriteCache.keys().next().value;
+    if (firstKey) articulatedSpriteCache.delete(firstKey);
   }
-  keyedBodyCache.set(cacheKey, off);
-  return off;
+  articulatedSpriteCache.set(cacheKey, bundle);
+  return bundle;
 }
 
 /**
- * Renders a photorealistic AI-generated full-body human studio presenter standing and moving
- * naturally along the left or right side of the broadcast floor, with the user's attached face
- * seamlessly fused onto the real human body and animated with multi-viseme lip-sync, blinks, and gaze!
+ * Draws an articulated walking leg with realistic hip-pivot swing, subtle knee lift,
+ * and grounded natural proportions.
+ */
+function drawArticulatedLeg(
+  ctx: CanvasRenderingContext2D,
+  legCanvas: HTMLCanvasElement,
+  drawX: number,
+  drawY: number,
+  drawW: number,
+  drawH: number,
+  hipPivotX: number,
+  hipPivotY: number,
+  swing: number,
+  walkSpeed: number,
+  idleShift: number,
+  scale: number
+) {
+  const angle = swing * 0.072 * walkSpeed + idleShift * 0.008;
+  const liftY = Math.max(0, swing) * 7.5 * walkSpeed * scale;
+  const stepShiftX = swing * 10 * walkSpeed * scale;
+  const legScaleX = 1 + swing * 0.022 * walkSpeed;
+  const legScaleY = 1 - Math.max(0, swing) * 0.018 * walkSpeed;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(hipPivotX + stepShiftX, hipPivotY - liftY);
+  ctx.rotate(angle);
+  ctx.scale(legScaleX, legScaleY);
+  ctx.drawImage(legCanvas, drawX - hipPivotX, drawY - hipPivotY, drawW, drawH);
+  ctx.restore();
+}
+
+/**
+ * Renders the photorealistic AI full-body human presenter inside the 3D VR content world
+ * with true human 1:7.5 head-to-body proportions, border-matted halo-free face fusion,
+ * matched neck/hand skin tone, crisp distortion-free torso motion, realistic bipedal gait,
+ * and grounded studio contact shadows!
  */
 export function drawFullBodyMovingPresenter(
   ctx: CanvasRenderingContext2D,
@@ -179,239 +440,340 @@ export function drawFullBodyMovingPresenter(
     stageWidth,
     stageHeight,
     sceneElapsedSec,
+    sceneDurationSec = 12,
     accentHex,
-    presenterName,
     presenterImage,
     bodyImage,
     bodyId = 'exec-male',
     landmarks,
     speechAnim,
-    anchorX,
-    floorY: floorYOverride,
-    lateralTravel: travelOverride,
+    vrPose,
+    vrTargetPoint,
     bodyScale = 1,
+    bottomReservePx = 42,
   } = opts;
 
-  const spec =
-    HUMAN_BODY_PRESETS.find((b) => b.id === bodyId) || HUMAN_BODY_PRESETS[0];
-
+  const spec = HUMAN_BODY_PRESETS.find((b) => b.id === bodyId) || HUMAN_BODY_PRESETS[0];
   const t = speechAnim.timeSec;
   const energy = clamp(speechAnim.energy, 0, 1);
-  const dir = side === 'left' ? 1 : -1;
 
-  // Smooth, realistic lateral stage movement along the presenter's side (walks gently, pauses to emphasize)
-  const walkEnvelope =
-    Math.sin(sceneElapsedSec * 0.44) * 0.66 + Math.sin(sceneElapsedSec * 0.88 + 1.0) * 0.34;
-  const walkVel =
-    Math.cos(sceneElapsedSec * 0.44) * 0.44 * 0.66 +
-    Math.cos(sceneElapsedSec * 0.88 + 1.0) * 0.88 * 0.34;
-  const isStepping = Math.min(1, Math.abs(walkVel) * 2.0);
+  const pose =
+    vrPose ||
+    computeVRPresenterPose(
+      side,
+      stageWidth,
+      stageHeight,
+      sceneElapsedSec,
+      sceneDurationSec,
+      energy,
+      speechAnim.isSpeaking,
+      bottomReservePx
+    );
 
-  const baseAnchorX = anchorX ?? (side === 'left' ? 196 : stageWidth - 196);
-  const lateralTravel = travelOverride ?? 62;
-  const footCenterX = baseAnchorX + walkEnvelope * lateralTravel;
-  const floorY = floorYOverride ?? stageHeight - 40;
+  const {
+    footCenterX,
+    floorY,
+    depthScale,
+    walkSpeed,
+    stridePhase,
+    facingDir,
+    gazeAtContent,
+    gestureIntensity,
+  } = pose;
 
-  // Subtle living human cadence (step bounce, breathing expansion, speaking emphasis sway)
-  const stridePhase = sceneElapsedSec * 3.6;
-  const stepBounceY = Math.abs(Math.sin(stridePhase)) * 4.5 * isStepping;
+  const effScale = bodyScale * depthScale;
+
+  // Natural bipedal gait cycle (alternating left & right legs + soft vertical cadence)
+  const leftSwing = Math.sin(stridePhase);
+  const rightSwing = -leftSwing;
+  const stepBounceY = Math.abs(Math.sin(stridePhase)) * 4.2 * walkSpeed * effScale;
+
+  // Living human posture (subtle weight shift, breathing, smooth upper-body lean — ZERO jagged warping!)
   const breath = Math.sin(t * 1.65);
-  const speakLeanX =
-    dir * (3.5 + energy * 7.5) + Math.sin(t * 0.92) * 3.8 + Math.sin(stridePhase) * 3.2 * isStepping;
+  const idleWeightShift = Math.sin(t * 0.68) * (1 - walkSpeed * 0.65);
+  const torsoTiltRad =
+    facingDir * (0.008 + gazeAtContent * 0.016 + energy * 0.012) +
+    idleWeightShift * 0.012 +
+    Math.cos(stridePhase) * 0.01 * walkSpeed;
+  const upperLiftY = -(breath * 2.0 + energy * 3.2) * effScale;
 
-  // Compute full-body photorealistic draw dimensions (natural ~595px full height at scale 1.0)
-  const drawH = 612 * bodyScale;
+  // Full-body draw dimensions scaled cleanly by 3D VR depth
+  const drawH = 604 * effScale;
   const drawW = drawH * (2 / 3);
   const drawX = footCenterX - drawW * 0.5;
   const drawY = floorY - drawH * spec.feetY - stepBounceY;
 
-  // 1. Grounded Studio Floor Contact Shadow + Soft Glossy Reflection beneath shoes
+  const mirrorBody = facingDir < 0;
+
+  // Sample the user's real face skin RGB directly from their photo so neck & hands match seamlessly!
+  const faceProfile = presenterImage
+    ? sampleUploadedFaceColorProfile(presenterImage, landmarks)
+    : {
+        skinRgb: parseHexToRgb(landmarks.skinToneHex, [205, 162, 138]),
+        luminance: 170,
+        warmth: 45,
+      };
+
+  // 1. Photorealistic Studio Ambient-Occlusion Floor Shadows (underneath shoes — no cartoonish neon circles!)
   ctx.save();
-  const shadowGrad = ctx.createRadialGradient(
+  // Broad soft studio ambient occlusion shadow pool
+  const broadShadow = ctx.createRadialGradient(
     footCenterX,
-    floorY + 3,
-    12 * bodyScale,
+    floorY + 4,
+    12 * effScale,
     footCenterX,
-    floorY + 5,
-    108 * bodyScale
+    floorY + 6,
+    118 * effScale
   );
-  shadowGrad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-  shadowGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
-  shadowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = shadowGrad;
+  broadShadow.addColorStop(0, 'rgba(0, 0, 0, 0.56)');
+  broadShadow.addColorStop(0.55, 'rgba(0, 0, 0, 0.24)');
+  broadShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = broadShadow;
   ctx.beginPath();
-  ctx.ellipse(footCenterX, floorY + 4, 108 * bodyScale, 17 * bodyScale, 0, 0, Math.PI * 2);
+  ctx.ellipse(footCenterX, floorY + 5, 118 * effScale, 19 * effScale, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Subtle studio rim pool on floor near shoes matching B-Roll accent
-  const rimFloor = ctx.createRadialGradient(
-    footCenterX + dir * 24 * bodyScale,
-    floorY + 3,
-    4,
-    footCenterX + dir * 24 * bodyScale,
-    floorY + 3,
-    85 * bodyScale
-  );
-  rimFloor.addColorStop(0, `${accentHex}24`);
-  rimFloor.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = rimFloor;
-  ctx.fillRect(footCenterX - 110 * bodyScale, floorY - 12, 220 * bodyScale, 32);
+  // Crisp dual shoe contact shadows tracking each foot's alternating stride
+  const leftFootX = footCenterX - 31 * effScale + leftSwing * 12 * walkSpeed * effScale;
+  const rightFootX = footCenterX + 31 * effScale + rightSwing * 12 * walkSpeed * effScale;
+  const leftShadowAlpha = 0.82 - Math.max(0, leftSwing) * 0.28 * walkSpeed;
+  const rightShadowAlpha = 0.82 - Math.max(0, rightSwing) * 0.28 * walkSpeed;
+
+  for (const [fx, alpha] of [
+    [leftFootX, leftShadowAlpha],
+    [rightFootX, rightShadowAlpha],
+  ] as [number, number][]) {
+    const sg = ctx.createRadialGradient(fx, floorY + 2, 3, fx, floorY + 2, 38 * effScale);
+    sg.addColorStop(0, `rgba(0, 0, 0, ${alpha})`);
+    sg.addColorStop(0.55, `rgba(0, 0, 0, ${alpha * 0.42})`);
+    sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.ellipse(fx, floorY + 2, 38 * effScale, 8 * effScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
 
-  const sprite = bodyImage
-    ? getKeyedHumanBodySprite(bodyImage, spec, landmarks.skinToneHex)
+  const sprites = bodyImage
+    ? getArticulatedHumanSprites(bodyImage, spec, faceProfile.skinRgb)
     : null;
 
-  // 2. Render Photorealistic AI Human Body with 24-Strip Organic Breathing & Walking Kinematics
-  if (sprite) {
-    // Subtle glossy reflection of shoes/trousers on the broadcast floor
+  const hipYWorld = drawY + drawH * spec.hipY;
+
+  // 2. Render Crisp High-Res Articulated Photographic Human Body (ZERO fabric distortion!)
+  if (sprites) {
+    // Subtle realistic reflection of shoes & ankles on glossy dark studio floor
     ctx.save();
-    ctx.globalAlpha = 0.16;
-    ctx.translate(0, floorY * 2 + 2);
-    ctx.scale(1, -0.35);
+    ctx.globalAlpha = 0.14;
+    ctx.translate(footCenterX, floorY * 2 + 1);
+    ctx.scale(mirrorBody ? -1 : 1, -0.3);
     ctx.drawImage(
-      sprite,
+      sprites.full,
       0,
-      sprite.height * 0.65,
-      sprite.width,
-      sprite.height * 0.35,
-      drawX,
-      drawY + drawH * 0.65,
+      sprites.height * 0.68,
+      sprites.width,
+      sprites.height * 0.32,
+      -drawW * 0.5,
+      drawY + drawH * 0.68,
       drawW,
-      drawH * 0.35
+      drawH * 0.32
     );
     ctx.restore();
 
-    // Draw the photorealistic human body in 24 smooth horizontal strips for lifelike elastic motion:
-    // Feet stay grounded while hips sway subtly, chest expands on inhale, and shoulders lean slightly when speaking!
-    const strips = 24;
-    const srcStripH = sprite.height / strips;
-    const dstStripH = drawH / strips;
+    const bodyYawScaleX = 1 - gazeAtContent * 0.042;
 
-    for (let i = 0; i < strips; i++) {
-      const u = (i + 0.5) / strips; // 0 = top of frame, 1 = bottom of shoes
-      // Weight from feet (0) up to shoulders (1)
-      const upperWeight = clamp((spec.feetY - u) / Math.max(0.2, spec.feetY - spec.neckCutY), 0, 1);
-      const smoothUpper = upperWeight * upperWeight * (3 - 2 * upperWeight);
-
-      // Natural walking stride shift on lower legs + expressive lean on upper torso
-      const legWave =
-        u > 0.56 && u < 0.94
-          ? Math.sin(stridePhase + (u - 0.56) * 5.2) * 4.5 * isStepping * bodyScale
-          : 0;
-      const stripDx = speakLeanX * smoothUpper * bodyScale + legWave;
-
-      // Subtle breathing chest lift & gentle torso width expansion
-      const chestBell = Math.exp(-Math.pow((u - 0.36) / 0.16, 2));
-      const stripScaleX = 1 + chestBell * (breath * 0.012 + energy * 0.014);
-      const stripDy = -smoothUpper * (breath * 2.2 + energy * 2.4) * bodyScale;
-
-      const swW = drawW * stripScaleX;
-      const sxDraw = drawX + (drawW - swW) * 0.5 + stripDx;
-      const syDraw = drawY + i * dstStripH + stripDy;
-
-      ctx.drawImage(
-        sprite,
-        0,
-        i * srcStripH,
-        sprite.width,
-        srcStripH + 1,
-        sxDraw,
-        syDraw,
-        swW,
-        dstStripH + 0.85
-      );
-    }
-  } else {
-    // Subtle dark silhouette placeholder only during the ~100ms initial body asset load
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.translate(footCenterX, 0);
+    ctx.scale((mirrorBody ? -1 : 1) * bodyYawScaleX, 1);
+
+    const localDrawX = -drawW * 0.5;
+    const leftHipX = -drawW * 0.095;
+    const rightHipX = drawW * 0.095;
+
+    // 2A. Articulated Walking Legs (trailing leg behind leading leg for true depth)
+    const drawLeft = () =>
+      drawArticulatedLeg(
+        ctx,
+        sprites.leftLeg,
+        localDrawX,
+        drawY,
+        drawW,
+        drawH,
+        leftHipX,
+        hipYWorld,
+        mirrorBody ? rightSwing : leftSwing,
+        walkSpeed,
+        idleWeightShift,
+        effScale
+      );
+    const drawRight = () =>
+      drawArticulatedLeg(
+        ctx,
+        sprites.rightLeg,
+        localDrawX,
+        drawY,
+        drawW,
+        drawH,
+        rightHipX,
+        hipYWorld,
+        mirrorBody ? leftSwing : rightSwing,
+        walkSpeed,
+        -idleWeightShift,
+        effScale
+      );
+
+    if ((mirrorBody ? rightSwing : leftSwing) > 0) {
+      drawRight();
+      drawLeft();
+    } else {
+      drawLeft();
+      drawRight();
+    }
+
+    // 2B. Crisp Distortion-Free Upper Torso, Blazer & Gesturing Hands pivoted naturally at the waist!
+    const localTilt = mirrorBody ? -torsoTiltRad : torsoTiltRad;
+    const breathScaleX = 1 + breath * 0.008 + energy * 0.011;
+    const breathScaleY = 1 + breath * 0.01 + energy * 0.012;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.translate(0, hipYWorld + upperLiftY);
+    ctx.rotate(localTilt);
+    ctx.scale(breathScaleX, breathScaleY);
+    ctx.drawImage(sprites.upper, localDrawX, drawY - hipYWorld, drawW, drawH);
+    ctx.restore();
+
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
     ctx.beginPath();
-    ctx.roundRect(footCenterX - 58 * bodyScale, floorY - 430 * bodyScale, 116 * bodyScale, 420 * bodyScale, 40);
+    ctx.roundRect(
+      footCenterX - 50 * effScale,
+      floorY - 400 * effScale,
+      100 * effScale,
+      390 * effScale,
+      34
+    );
     ctx.fill();
     ctx.restore();
   }
 
-  // 3. Seamlessly Fuse the User's Attached Animated Face & Hair onto the Photorealistic Human Neck!
-  const headDisplaceX = speakLeanX * bodyScale;
-  const headDisplaceY = -(breath * 2.2 + energy * 2.4) * bodyScale;
+  // Compute exact transformed world anchor of the collar/neck top after the waist-pivot torso tilt!
+  const neckAnchorNormX = mirrorBody ? 1 - spec.headCenterX : spec.headCenterX;
+  const neckRelX = (neckAnchorNormX - 0.5) * drawW;
+  const chinRelY = (spec.neckCutY - 0.008 - spec.hipY) * drawH;
 
-  const headCenterX = drawX + drawW * spec.headCenterX + headDisplaceX;
-  const headCenterY = drawY + drawH * spec.headCenterY + headDisplaceY;
-  const headW = drawW * spec.headWidthRatio;
-  const headH = drawH * spec.headHeightRatio;
+  const cosT = Math.cos(torsoTiltRad);
+  const sinT = Math.sin(torsoTiltRad);
+  const chinWorldX = footCenterX + (neckRelX * cosT - chinRelY * sinT);
+  const chinWorldY = hipYWorld + upperLiftY + (neckRelX * sinT + chinRelY * cosT);
 
-  // Natural chin-to-neck shadow grounding the attached head onto the photographic human collar
-  const skinRgb = parseHexToRgb(landmarks.skinToneHex, [214, 174, 150]);
-  const shadowRgb = parseHexToRgb(landmarks.shadowToneHex, [110, 76, 62]);
+  // 3. Subtle Interactive VR Spatial Focus Tether ONLY while actively speaking & explaining a VR card
+  if (speechAnim.isSpeaking && vrTargetPoint && gestureIntensity > 0.35 && gazeAtContent > 0.25) {
+    const gestureNormX = mirrorBody ? 1 - spec.gestureHandX : spec.gestureHandX;
+    const handRelX = (gestureNormX - 0.5) * drawW;
+    const handRelY = (spec.gestureHandY - spec.hipY) * drawH;
+    const handWorldX = footCenterX + (handRelX * cosT - handRelY * sinT);
+    const handWorldY = hipYWorld + upperLiftY + (handRelX * sinT + handRelY * cosT);
+
+    const beamAlpha = clamp(gestureIntensity * gazeAtContent * 0.48, 0, 0.38);
+    ctx.save();
+    const ctrlX = (handWorldX + vrTargetPoint.x) * 0.5;
+    const ctrlY = Math.min(handWorldY, vrTargetPoint.y) - 28 * effScale;
+
+    const beamGrad = ctx.createLinearGradient(
+      handWorldX,
+      handWorldY,
+      vrTargetPoint.x,
+      vrTargetPoint.y
+    );
+    beamGrad.addColorStop(0, `${accentHex}00`);
+    beamGrad.addColorStop(0.25, `${accentHex}${Math.round(beamAlpha * 170).toString(16).padStart(2, '0')}`);
+    beamGrad.addColorStop(1, `rgba(248, 250, 252, ${beamAlpha})`);
+
+    ctx.strokeStyle = beamGrad;
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 6]);
+    ctx.lineDashOffset = -t * 32;
+    ctx.beginPath();
+    ctx.moveTo(handWorldX, handWorldY);
+    ctx.quadraticCurveTo(ctrlX, ctrlY, vrTargetPoint.x, vrTargetPoint.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // 4. Photorealistic Anatomical Chin-to-Neck Shadow Bridge + True Human-Proportioned Animated Head!
+  // Exact real human adult proportion: face width ~ 14.2% of sprite width (~1:2.95 shoulder ratio),
+  // face height ~ 11.4% of sprite height (~1:7.6 standing height ratio — ZERO bobblehead!)
+  const targetFaceW = drawW * (spec.headWidthRatio * 0.67);
+  const targetFaceH = drawH * (spec.headHeightRatio * 0.72);
+
+  // Subtle anatomical shadow cast by the user's jawline onto the skin-matched photographic neck below!
+  const shadowRgb = parseHexToRgb(landmarks.shadowToneHex, [72, 48, 38]);
   ctx.save();
-  const neckBridgeY = headCenterY + headH * 0.44;
-  const neckGrad = ctx.createLinearGradient(
-    headCenterX,
-    neckBridgeY - headH * 0.12,
-    headCenterX,
-    neckBridgeY + headH * 0.24
+  const neckShadowGrad = ctx.createRadialGradient(
+    chinWorldX,
+    chinWorldY + targetFaceH * 0.04,
+    targetFaceW * 0.06,
+    chinWorldX,
+    chinWorldY + targetFaceH * 0.1,
+    targetFaceW * 0.38
   );
-  neckGrad.addColorStop(0, rgbStr(shadowRgb, 0.72));
-  neckGrad.addColorStop(0.55, rgbStr(skinRgb, 0.88));
-  neckGrad.addColorStop(1, rgbStr(skinRgb, 0));
-  ctx.fillStyle = neckGrad;
+  neckShadowGrad.addColorStop(0, rgbStr(shadowRgb, 0.55));
+  neckShadowGrad.addColorStop(0.55, rgbStr(shadowRgb, 0.25));
+  neckShadowGrad.addColorStop(1, rgbStr(shadowRgb, 0));
+  ctx.fillStyle = neckShadowGrad;
   ctx.beginPath();
-  ctx.ellipse(headCenterX, neckBridgeY + headH * 0.05, headW * 0.25, headH * 0.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    chinWorldX,
+    chinWorldY + targetFaceH * 0.08,
+    targetFaceW * 0.36,
+    targetFaceH * 0.16,
+    0,
+    0,
+    Math.PI * 2
+  );
   ctx.fill();
   ctx.restore();
 
-  // Periodic natural gaze glance toward the AI B-Roll screen, then back to camera
-  const glanceCycle = Math.sin(t * 0.55);
-  const gazeOffsetX = glanceCycle > 0.45 ? dir * (glanceCycle - 0.45) * 1.45 : 0;
+  // Natural 3D head turn, eye gaze toward active VR content, & expressive nods synced to voice
+  const gazeOffsetX = facingDir * gazeAtContent * 0.8;
+  const headYaw = facingDir * gazeAtContent * 0.52 + Math.sin(t * 0.62) * 0.06;
   const headTiltRad =
-    Math.sin(t * 0.88) * 0.03 +
-    Math.sin(t * 2.5) * 0.026 * energy +
-    gazeOffsetX * 0.032;
+    torsoTiltRad * 0.65 +
+    Math.sin(t * 0.88) * 0.026 +
+    Math.sin(t * 2.45) * 0.024 * energy +
+    facingDir * gazeAtContent * 0.028;
   const headNodY =
-    Math.cos(t * 1.3) * 1.8 * bodyScale +
-    (speechAnim.isSpeaking ? Math.sin(t * 5.8) * energy * 3.2 * bodyScale : 0);
+    Math.cos(t * 1.3) * 1.6 * effScale +
+    (speechAnim.isSpeaking ? Math.sin(t * 5.6) * energy * 3.0 * effScale : 0);
 
   if (presenterImage) {
     ctx.save();
-    ctx.translate(headCenterX, headCenterY + headH * 0.34 + headNodY);
+    ctx.translate(chinWorldX, chinWorldY + headNodY);
     ctx.rotate(headTiltRad);
-    ctx.translate(-headCenterX, -(headCenterY + headH * 0.34));
+    ctx.translate(-chinWorldX, -chinWorldY);
 
-    drawFeatheredAnimatedHead(ctx, presenterImage, landmarks, headCenterX, headCenterY, headW, headH, {
-      ...speechAnim,
-      gazeOffsetX,
-    });
+    drawFeatheredAnimatedHead(
+      ctx,
+      presenterImage,
+      landmarks,
+      chinWorldX,
+      chinWorldY + targetFaceH * 0.02,
+      targetFaceW,
+      targetFaceH,
+      {
+        ...speechAnim,
+        gazeOffsetX,
+        headYaw,
+        vrRimHex: accentHex,
+        vrRimSide: facingDir,
+        sceneExposure: 0.91,
+      }
+    );
     ctx.restore();
   }
-
-  // 4. Minimal Broadcast Nameplate + Micro Audio Bars anchored cleanly at feet
-  ctx.save();
-  const plateW = 164;
-  const plateH = 30;
-  const plateX = clamp(footCenterX - plateW * 0.5, 22, stageWidth - plateW - 22);
-  const plateY = clamp(floorY + 8, stageHeight - 44, stageHeight - 34);
-
-  ctx.fillStyle = 'rgba(11, 15, 23, 0.74)';
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(plateX, plateY, plateW, plateH, 8);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.font = '600 12px "Bricolage Grotesque", "Noto Sans Malayalam", sans-serif';
-  ctx.fillStyle = '#F8FAFC';
-  ctx.fillText(presenterName.slice(0, 18), plateX + 12, plateY + 19);
-
-  for (let b = 0; b < 4; b++) {
-    const h = speechAnim.isSpeaking
-      ? 3 + Math.abs(Math.sin(t * 12 + b * 1.4)) * (11 * energy + 3)
-      : 3;
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.roundRect(plateX + plateW - 34 + b * 6, plateY + 21 - h, 3.5, h, 1.5);
-    ctx.fill();
-  }
-  ctx.restore();
 }
