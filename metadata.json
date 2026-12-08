@@ -1,0 +1,10 @@
+{
+  "name": "FrameCast Studio",
+  "description": "Agentic presenter video production studio powered by free Gemini models, facial landmark lip-sync animation, and automated FFmpeg MP4 assembly.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
