@@ -1,13 +1,15 @@
+import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApiApp } from './server/apiRouter';
+import { createApiRouter } from './api/index';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
-  const app = createApiApp();
+  const app = express();
+  app.use('/api', createApiRouter());
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

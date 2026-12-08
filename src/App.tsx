@@ -115,7 +115,12 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
     }
     if (resp.status === 404) {
       throw new Error(
-        `API route ${url} returned 404. Redeploy with the included api/index.ts and vercel.json configuration and set GEMINI_API_KEY in your server environment variables.`
+        `API route ${url} returned 404. Redeploy with api/index.ts and vercel.json and configure GEMINI_API_KEY in your environment variables.`
+      );
+    }
+    if (resp.status >= 500) {
+      throw new Error(
+        `Server returned ${resp.status} for ${url}. Verify GEMINI_API_KEY is configured in your environment variables and redeploy.`
       );
     }
     throw new Error(`Request failed (${resp.status})`);
