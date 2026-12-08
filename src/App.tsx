@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, ArrowRight, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { ExportAndReviewPanel } from './components/ExportAndReviewPanel';
 import { PipelineBoard } from './components/PipelineBoard';
 import { StoryboardEditor } from './components/StoryboardEditor';
@@ -7,7 +7,12 @@ import { StudioComposerPanel } from './components/StudioComposerPanel';
 import { TopBar } from './components/TopBar';
 import { VideoMonitor } from './components/VideoMonitor';
 import { DEFAULT_FACE_LANDMARKS, PRESENTER_PRESETS, SAMPLE_BRIEFS } from './data/presets';
-import { ExportedVideoResult, exportFullVideo, ExportProgress } from './engine/videoComposer';
+import {
+  ExportedVideoResult,
+  exportFullVideo,
+  ExportProgress,
+  imageUrlToCompressedDataUrl,
+} from './engine/videoComposer';
 import {
   AgentStageId,
   AgentStageState,
@@ -96,15 +101,30 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await resp.json().catch(() => ({}));
+  const text = await resp.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
+  }
+
   if (!resp.ok) {
-    throw new Error(data.error || `Request failed (${resp.status})`);
+    if (typeof data.error === 'string' && data.error.trim()) {
+      throw new Error(data.error);
+    }
+    if (resp.status === 404) {
+      throw new Error(
+        `API route ${url} returned 404. Redeploy with the included api/index.ts and vercel.json configuration and set GEMINI_API_KEY in your server environment variables.`
+      );
+    }
+    throw new Error(`Request failed (${resp.status})`);
   }
   return data as T;
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
+  const [activeSection, setActiveSection] = useState<WorkspaceTab>('studio');
   const [ffmpegAvailable, setFfmpegAvailable] = useState(true);
 
   // Presenter & voice state
@@ -163,9 +183,9 @@ export default function App() {
 
   useEffect(() => {
     fetch('/api/health')
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (typeof d?.ffmpegAvailable === 'boolean') {
+        if (d && typeof d.ffmpegAvailable === 'boolean') {
           setFfmpegAvailable(d.ffmpegAvailable);
         }
       })
@@ -180,27 +200,33 @@ export default function App() {
     };
   }, []);
 
-  const updateStage = useCallback(
-    (id: AgentStageId, patch: Partial<AgentStageState>) => {
-      setStages((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-    },
-    []
-  );
+  const jumpToSection = useCallback((section: WorkspaceTab) => {
+    setActiveSection(section);
+    const el = document.getElementById(section);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
 
-  // Analyze facial landmarks with Gemini Vision
+  const updateStage = useCallback((id: AgentStageId, patch: Partial<AgentStageState>) => {
+    setStages((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  }, []);
+
+  // Analyze facial landmarks with Gemini Vision (always sends compact compressed JPEG data URL so it works identically on local Express & Vercel serverless)
   const analyzePresenterFace = useCallback(
-    async (src: string, custom: boolean): Promise<FaceLandmarks> => {
+    async (src: string): Promise<FaceLandmarks> => {
       setIsAnalyzingFace(true);
       try {
-        const payload = custom ? { imageDataUrl: src } : { localAssetPath: src };
-        const resp = await postJson<{ landmarks: FaceLandmarks }>('/api/agents/analyze-face', payload);
+        const compactDataUrl = await imageUrlToCompressedDataUrl(src, 720);
+        const resp = await postJson<{ landmarks: FaceLandmarks }>('/api/agents/analyze-face', {
+          imageDataUrl: compactDataUrl,
+        });
         if (resp.landmarks && resp.landmarks.mouthCenter) {
           setLandmarks(resp.landmarks);
           return resp.landmarks;
         }
         return landmarks;
       } catch {
-        // Keep current fallback landmarks so user can still animate smoothly
         return landmarks;
       } finally {
         setIsAnalyzingFace(false);
@@ -217,14 +243,14 @@ export default function App() {
     setIsCustomFace(false);
     setVoicePersona(preset.recommendedVoice);
     setVoiceStyle(preset.voiceStyle);
-    analyzePresenterFace(preset.imageUrl, false);
+    analyzePresenterFace(preset.imageUrl);
   };
 
   const handleUploadFaceDataUrl = (dataUrl: string, label: string) => {
     setPresenterImageSrc(dataUrl);
     setPresenterName(label);
     setIsCustomFace(true);
-    analyzePresenterFace(dataUrl, true);
+    analyzePresenterFace(dataUrl);
   };
 
   // Run Quality Review Agent
@@ -391,7 +417,7 @@ export default function App() {
         detail: `Synthesizing ${initialScenes.length} scene audio tracks with ${voicePersona} (${expressiveTts ? 'Flash TTS' : 'Flash Lite TTS'})...`,
       });
 
-      const facePromise = analyzePresenterFace(presenterImageSrc, isCustomFace).then((lm) => {
+      const facePromise = analyzePresenterFace(presenterImageSrc).then((lm) => {
         updateStage('presenter-landmarks', {
           status: 'done',
           durationMs: performance.now() - t4Face,
@@ -400,7 +426,6 @@ export default function App() {
         return lm;
       });
 
-      // Synthesize scenes cleanly (2 at a time to stay respectful of free-tier rate limits)
       const voicedScenes: StoryboardScene[] = [...initialScenes];
       let voicedOk = 0;
 
@@ -466,13 +491,12 @@ export default function App() {
       );
       updateStage('video-composer', {
         status: 'done',
-        detail: `HD 1280x720 timeline assembled (${totalDur.toFixed(1)}s). Ready for live playback & FFmpeg MP4 export.`,
+        detail: `HD 1280x720 timeline assembled (${totalDur.toFixed(1)}s). Ready for live playback & video export.`,
       });
 
       // Stage 6: Quality Review Agent (Gemini Validation)
       await runQualityReview(analysisRes.projectTitle, voicedScenes, lockedLandmarks);
 
-      // Save lightweight summary in localStorage
       const nextSummary: SavedProjectSummary = {
         id: `${Date.now()}`,
         title: analysisRes.projectTitle,
@@ -561,7 +585,7 @@ export default function App() {
   const handleRenderFinalVideo = async () => {
     if (scenes.length === 0) return;
     setExportError(null);
-    setActiveTab('export');
+    jumpToSection('export');
 
     if (exportedBlobRef.current) {
       URL.revokeObjectURL(exportedBlobRef.current);
@@ -594,25 +618,18 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
       <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        onPrimaryAction={() => {
-          if (activeTab === 'export' && scenes.length > 0) {
-            handleRenderFinalVideo();
-          } else {
-            handleRunPipeline();
-          }
-        }}
+        activeSection={activeSection}
+        onJumpToSection={jumpToSection}
+        onPrimaryAction={handleRunPipeline}
         isPipelineRunning={isPipelineRunning}
-        hasGeneratedScenes={scenes.length > 0}
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-8">
-        {/* Global Error Banner (never silent) */}
+      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-12">
+        {/* Global Error Banner */}
         {pipelineError && (
           <div
             role="alert"
-            className="mb-6 flex items-start justify-between gap-4 px-4 py-3.5 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800"
+            className="flex items-start justify-between gap-4 px-4 py-3.5 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800"
           >
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-red-600 mt-0.5 shrink-0" />
@@ -628,196 +645,150 @@ export default function App() {
           </div>
         )}
 
-        {/* VIEW 1: STUDIO WORKSPACE */}
-        {activeTab === 'studio' && (
-          <div className="space-y-6">
-            <div className="flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                  Agentic Presenter Video Studio
-                </h1>
-                <p className="text-sm text-slate-600 mt-1">
-                  Attach a presenter face photo and content source to generate a lip-synced HD presentation video using free Gemini models.
-                </p>
-              </div>
-              <div className="text-xs text-slate-500">
-                Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · {ffmpegAvailable ? 'FFmpeg H.264 MP4' : 'HD WebM'}
-              </div>
+        {/* SECTION 1: STUDIO COMPOSER & LIVE TALKING-PRESENTER MONITOR */}
+        <section id="studio" className="scroll-mt-20 space-y-6">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
+                Agentic Presenter Video Studio
+              </h1>
+              <p className="text-sm text-slate-600 mt-1">
+                Attach a presenter face photo and content source to generate a lip-synced HD presentation video—with every agent workflow visible in one unified window.
+              </p>
+            </div>
+            <div className="text-xs text-slate-500">
+              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS ·{' '}
+              {ffmpegAvailable ? 'FFmpeg H.264 MP4' : 'HD Browser Video'}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left 5 Columns: Face & Source Input Controls */}
+            <div className="lg:col-span-5">
+              <StudioComposerPanel
+                presenterName={presenterName}
+                onPresenterNameChange={setPresenterName}
+                presenterImageSrc={presenterImageSrc}
+                isCustomFace={isCustomFace}
+                onSelectPresetPresenter={handleSelectPresetPresenter}
+                onUploadFaceDataUrl={handleUploadFaceDataUrl}
+                landmarks={landmarks}
+                isAnalyzingFace={isAnalyzingFace}
+                voicePersona={voicePersona}
+                onVoicePersonaChange={setVoicePersona}
+                expressiveTts={expressiveTts}
+                onExpressiveTtsChange={setExpressiveTts}
+                defaultFraming={defaultFraming}
+                onDefaultFramingChange={setDefaultFraming}
+                sourceMode={sourceMode}
+                onSourceModeChange={setSourceMode}
+                rawText={rawText}
+                onRawTextChange={setRawText}
+                sourceUrl={sourceUrl}
+                onSourceUrlChange={setSourceUrl}
+                uploadedFile={uploadedFile}
+                onUploadDocumentFile={setUploadedFile}
+                targetDurationSec={targetDurationSec}
+                onTargetDurationSecChange={setTargetDurationSec}
+                sceneCount={sceneCount}
+                onSceneCountChange={setSceneCount}
+                tone={tone}
+                onToneChange={setTone}
+                isPipelineRunning={isPipelineRunning}
+                onRunPipeline={handleRunPipeline}
+              />
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left 5 Columns: Face & Source Input Controls */}
-              <div className="lg:col-span-5">
-                <StudioComposerPanel
-                  presenterName={presenterName}
-                  onPresenterNameChange={setPresenterName}
-                  presenterImageSrc={presenterImageSrc}
-                  isCustomFace={isCustomFace}
-                  onSelectPresetPresenter={handleSelectPresetPresenter}
-                  onUploadFaceDataUrl={handleUploadFaceDataUrl}
-                  landmarks={landmarks}
-                  isAnalyzingFace={isAnalyzingFace}
-                  voicePersona={voicePersona}
-                  onVoicePersonaChange={setVoicePersona}
-                  expressiveTts={expressiveTts}
-                  onExpressiveTtsChange={setExpressiveTts}
-                  defaultFraming={defaultFraming}
-                  onDefaultFramingChange={setDefaultFraming}
-                  sourceMode={sourceMode}
-                  onSourceModeChange={setSourceMode}
-                  rawText={rawText}
-                  onRawTextChange={setRawText}
-                  sourceUrl={sourceUrl}
-                  onSourceUrlChange={setSourceUrl}
-                  uploadedFile={uploadedFile}
-                  onUploadDocumentFile={setUploadedFile}
-                  targetDurationSec={targetDurationSec}
-                  onTargetDurationSecChange={setTargetDurationSec}
-                  sceneCount={sceneCount}
-                  onSceneCountChange={setSceneCount}
-                  tone={tone}
-                  onToneChange={setTone}
-                  isPipelineRunning={isPipelineRunning}
-                  onRunPipeline={handleRunPipeline}
-                />
-              </div>
+            {/* Right 7 Columns: Live Broadcast Monitor + Compact Execution Summary */}
+            <div className="lg:col-span-7 space-y-6 lg:sticky lg:top-20">
+              <VideoMonitor
+                projectTitle={analysis?.projectTitle || 'FrameCast Studio'}
+                presenterName={presenterName}
+                presenterImageSrc={presenterImageSrc}
+                landmarks={landmarks}
+                scenes={scenes}
+                activeSceneIndex={activeSceneIndex}
+                onSelectSceneIndex={setActiveSceneIndex}
+                defaultFraming={defaultFraming}
+                showSubtitles={showSubtitles}
+                onToggleSubtitles={() => setShowSubtitles((s) => !s)}
+              />
 
-              {/* Right 7 Columns: Live Broadcast Monitor + Agent Execution Strip */}
-              <div className="lg:col-span-7 space-y-6 lg:sticky lg:top-24">
-                <VideoMonitor
-                  projectTitle={analysis?.projectTitle || 'FrameCast Studio'}
-                  presenterName={presenterName}
-                  presenterImageSrc={presenterImageSrc}
-                  landmarks={landmarks}
-                  scenes={scenes}
-                  activeSceneIndex={activeSceneIndex}
-                  onSelectSceneIndex={setActiveSceneIndex}
-                  defaultFraming={defaultFraming}
-                  showSubtitles={showSubtitles}
-                  onToggleSubtitles={() => setShowSubtitles((s) => !s)}
-                />
-
-                {/* Live Multi-Agent Progress Strip */}
-                <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      {isPipelineRunning ? (
-                        <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
-                      ) : completedStagesCount === stages.length ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : null}
-                      <div>
-                        <h2 className="text-sm font-semibold text-slate-900">
-                          {activeRunningStage
-                            ? activeRunningStage.label
-                            : completedStagesCount === stages.length
-                              ? 'All 8 Agent Stages Complete'
-                              : 'Multi-Agent Execution Pipeline'}
-                        </h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {activeRunningStage
-                            ? activeRunningStage.detail
-                            : completedStagesCount === stages.length
-                              ? 'Preview your animated talking presenter above, edit scenes, or render your final MP4.'
-                              : 'Content Extractor -> Script Agent -> Storyboard -> Face Vision + TTS + Visuals -> FFmpeg -> Quality Review'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono text-xs text-slate-500 tabular-nums">
-                        {completedStagesCount}/{stages.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('pipeline')}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
-                      >
-                        <span>Inspect Graph</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+              {/* Compact Live Progress Bar */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {isPipelineRunning ? (
+                      <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
+                    ) : completedStagesCount === stages.length ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : null}
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-slate-900 truncate">
+                        {activeRunningStage
+                          ? activeRunningStage.label
+                          : completedStagesCount === stages.length
+                            ? 'All 8 Agent Workflows Complete'
+                            : 'Live Agentic Pipeline Progress'}
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5 truncate">
+                        {activeRunningStage
+                          ? activeRunningStage.detail
+                          : completedStagesCount === stages.length
+                            ? 'Preview above, fine-tune scenes below, or render your final video.'
+                            : 'All 8 stages update live below as your video is synthesized.'}
+                      </p>
                     </div>
                   </div>
 
-                  {/* Clean segmented progress bar */}
-                  <div className="grid grid-cols-8 gap-1.5">
-                    {stages.map((st) => (
+                  <span className="font-mono text-xs text-slate-600 tabular-nums shrink-0">
+                    {completedStagesCount} / {stages.length} stages
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-8 gap-1.5">
+                  {stages.map((st) => (
+                    <div
+                      key={st.id}
+                      title={`${st.label}: ${st.status}`}
+                      className={`h-1.5 rounded-full transition-colors ${
+                        st.status === 'done'
+                          ? 'bg-emerald-500'
+                          : st.status === 'running'
+                            ? 'bg-blue-600'
+                            : st.status === 'error'
+                              ? 'bg-red-500'
+                              : 'bg-slate-200'
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                {recentRuns.length > 0 && (
+                  <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                    <div className="text-xs font-medium text-slate-500">Recent Productions</div>
+                    {recentRuns.slice(0, 3).map((run) => (
                       <div
-                        key={st.id}
-                        title={`${st.label}: ${st.status}`}
-                        className={`h-1.5 rounded-full transition-colors ${
-                          st.status === 'done'
-                            ? 'bg-emerald-500'
-                            : st.status === 'running'
-                              ? 'bg-blue-600'
-                              : st.status === 'error'
-                                ? 'bg-red-500'
-                                : 'bg-slate-200'
-                        }`}
-                      />
+                        key={run.id}
+                        className="flex items-center justify-between gap-4 text-xs text-slate-700"
+                      >
+                        <span className="font-medium truncate">{run.title}</span>
+                        <span className="text-slate-500 font-mono tabular-nums shrink-0">
+                          {run.sceneCount} scenes · {run.durationSec}s · {run.voice}
+                        </span>
+                      </div>
                     ))}
                   </div>
-
-                  {/* Contextual Next-Step Actions once video is generated */}
-                  {scenes.length > 0 && !isPipelineRunning && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-                      <div className="text-xs text-slate-600">
-                        <span className="font-medium text-slate-900">{analysis?.projectTitle}</span>
-                        {' · '}
-                        <span className="font-mono tabular-nums">{scenes.length} scenes</span>
-                        {qualityReview && (
-                          <>
-                            {' · '}
-                            <span className="font-mono tabular-nums">{qualityReview.averageWpm} WPM</span>
-                          </>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('storyboard')}
-                          className="px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          Edit Storyboard
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleRenderFinalVideo}
-                          className="px-3.5 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          Assemble & Export MP4
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </section>
-
-                {/* Recent Runs History (clean compact table) */}
-                {recentRuns.length > 0 && (
-                  <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                    <h2 className="text-sm font-semibold text-slate-900">Recent Studio Productions</h2>
-                    <div className="divide-y divide-slate-100">
-                      {recentRuns.map((run) => (
-                        <div
-                          key={run.id}
-                          className="py-2 flex items-center justify-between gap-4 text-xs"
-                        >
-                          <span className="font-medium text-slate-800 truncate">{run.title}</span>
-                          <span className="text-slate-500 font-mono tabular-nums shrink-0">
-                            {run.sceneCount} scenes · {run.durationSec}s · {run.voice} · {run.updatedAt}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </section>
                 )}
               </div>
             </div>
           </div>
-        )}
+        </section>
 
-        {/* VIEW 2: PIPELINE & ARCHITECTURE */}
-        {activeTab === 'pipeline' && (
+        <hr className="border-slate-200" />
+
+        {/* SECTION 2: COMPLETE AGENT WORKFLOW & ARCHITECTURE GRAPH */}
+        <section id="pipeline" className="scroll-mt-20">
           <PipelineBoard
             stages={stages}
             analysis={analysis}
@@ -827,24 +798,28 @@ export default function App() {
             onRunPipeline={handleRunPipeline}
             isPipelineRunning={isPipelineRunning}
           />
-        )}
+        </section>
 
-        {/* VIEW 3: STORYBOARD & SCRIPT EDITOR */}
-        {activeTab === 'storyboard' && (
+        <hr className="border-slate-200" />
+
+        {/* SECTION 3: STORYBOARD & SCENE SCRIPT EDITOR */}
+        <section id="storyboard" className="scroll-mt-20">
           <StoryboardEditor
             scenes={scenes}
             onUpdateScene={handleUpdateScene}
             onRegenerateSceneVoice={(sceneId) => handleRegenerateSceneVoice(sceneId)}
             onPreviewSceneInStudio={(index) => {
               setActiveSceneIndex(index);
-              setActiveTab('studio');
+              jumpToSection('studio');
             }}
-            onGoToStudio={() => setActiveTab('studio')}
+            onGoToStudio={() => jumpToSection('studio')}
           />
-        )}
+        </section>
 
-        {/* VIEW 4: QUALITY REVIEW & FINAL MP4 EXPORT */}
-        {activeTab === 'export' && (
+        <hr className="border-slate-200" />
+
+        {/* SECTION 4: QUALITY REVIEW & FINAL MP4 EXPORT */}
+        <section id="export" className="scroll-mt-20">
           <ExportAndReviewPanel
             projectTitle={analysis?.projectTitle || 'FrameCast Studio Video'}
             scenes={scenes}
@@ -863,13 +838,13 @@ export default function App() {
             exportError={exportError}
             ffmpegAvailable={ffmpegAvailable}
             onRenderFinalVideo={handleRenderFinalVideo}
-            onGoToStudio={() => setActiveTab('studio')}
+            onGoToStudio={() => jumpToSection('studio')}
           />
-        )}
+        </section>
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="max-w-[1440px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
           <span>FrameCast Studio · Agentic Talking-Presenter Video Production</span>
           <span>Powered by Free-Tier Gemini 4 Hydrogen, Gemini 3.8 TTS, and FFmpeg MP4 Assembly</span>
         </div>

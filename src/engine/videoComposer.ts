@@ -31,6 +31,24 @@ export function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/**
+ * Converts any portrait URL or high-res uploaded data URL into a compact JPEG data URL
+ * (max 720px) so Vision landmark analysis stays fast and well under serverless payload limits.
+ */
+export async function imageUrlToCompressedDataUrl(src: string, maxDim = 720): Promise<string> {
+  const img = await loadImageElement(src);
+  const ratio = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(64, Math.round(img.naturalWidth * ratio));
+  const h = Math.max(64, Math.round(img.naturalHeight * ratio));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (!ctx) return src;
+  ctx.drawImage(img, 0, 0, w, h);
+  return c.toDataURL('image/jpeg', 0.86);
+}
+
 export async function decodeSceneAudios(
   audioCtx: AudioContext,
   scenes: StoryboardScene[]

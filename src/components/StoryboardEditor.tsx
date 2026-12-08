@@ -47,9 +47,9 @@ export function StoryboardEditor({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
             Storyboard & Scene Script Editor
-          </h1>
+          </h2>
           <p className="text-sm text-slate-600 mt-1">
             Fine-tune narration lines, presenter camera framing, and HD visual asset layouts. Re-synthesize voice for any edited scene individually.
           </p>

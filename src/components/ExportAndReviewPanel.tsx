@@ -71,9 +71,9 @@ export function ExportAndReviewPanel({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
             Quality Review & Final MP4 Assembly
-          </h1>
+          </h2>
           <p className="text-sm text-slate-600 mt-1">
             Validate lip-sync alignment, narration pacing, and visual quality with Gemini, then composite and download your finished HD video.
           </p>

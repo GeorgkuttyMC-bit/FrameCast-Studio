@@ -91,9 +91,9 @@ export function PipelineBoard({
     <div className="space-y-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
             Agentic Workflow & Architecture
-          </h1>
+          </h2>
           <p className="text-sm text-slate-600 mt-1">
             Live execution graph mirroring the multi-agent content analysis, parallel presenter/visual/voice synthesis, FFmpeg assembly, and Gemini quality review.
           </p>
