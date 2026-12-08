@@ -81,28 +81,31 @@ function shouldFallbackModel(err: unknown): boolean {
 }
 
 /**
- * Runs a free-tier text/vision Gemini request on gemini-4-hydrogen first,
- * automatically falling back to gemini-3.1-flash-lite if the primary model
- * encounters rate limits, transient errors, or regional unavailability.
+ * Runs a free-tier text/vision Gemini request with exponential backoff across
+ * gemini-4-hydrogen and gemini-3.1-flash-lite so temporary 503 demand spikes
+ * recover automatically without failing the workflow.
  */
 async function generateWithFreeTextModel(
   buildParams: (model: string, isFallback: boolean) => Parameters<GoogleGenAI['models']['generateContent']>[0]
 ) {
   const ai = getAiClient();
-  const candidates: Array<{ model: string; isFallback: boolean }> = [
-    { model: PRIMARY_TEXT_MODEL, isFallback: false },
-    { model: FALLBACK_TEXT_MODEL, isFallback: true },
+  const attempts: Array<{ model: string; isFallback: boolean; delayAfterMs: number }> = [
+    { model: PRIMARY_TEXT_MODEL, isFallback: false, delayAfterMs: 1200 },
+    { model: FALLBACK_TEXT_MODEL, isFallback: true, delayAfterMs: 2400 },
+    { model: PRIMARY_TEXT_MODEL, isFallback: false, delayAfterMs: 3600 },
+    { model: FALLBACK_TEXT_MODEL, isFallback: true, delayAfterMs: 0 },
   ];
 
   let lastError: unknown;
-  for (let i = 0; i < candidates.length; i++) {
-    const { model, isFallback } = candidates[i];
+  for (let i = 0; i < attempts.length; i++) {
+    const { model, isFallback, delayAfterMs } = attempts[i];
     try {
       return await ai.models.generateContent(buildParams(model, isFallback));
     } catch (err) {
       lastError = err;
-      if (i < candidates.length - 1 && shouldFallbackModel(err)) {
-        await new Promise((r) => setTimeout(r, 450));
+      if (i < attempts.length - 1 && shouldFallbackModel(err)) {
+        const jitter = Math.floor(Math.random() * 350);
+        await new Promise((r) => setTimeout(r, delayAfterMs + jitter));
         continue;
       }
       throw err;
@@ -111,10 +114,25 @@ async function generateWithFreeTextModel(
   throw lastError;
 }
 
+function extractCleanErrorMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as { error?: { message?: string }; message?: string };
+      if (parsed?.error?.message) return parsed.error.message;
+      if (parsed?.message) return parsed.message;
+    } catch {
+      // Keep original string if not valid JSON
+    }
+  }
+  return trimmed;
+}
+
 function formatApiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('GEMINI_API_KEY is missing')) {
-    return { status: 500, message: raw };
+  const clean = extractCleanErrorMessage(raw);
+  if (clean.includes('GEMINI_API_KEY is missing')) {
+    return { status: 500, message: clean };
   }
   if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
     return {
@@ -130,7 +148,14 @@ function formatApiError(err: unknown): { status: number; message: string } {
         'Free-tier rate limit reached momentarily across free Gemini models. Wait a few seconds and retry.',
     };
   }
-  return { status: 500, message: raw || 'Upstream AI agent request failed.' };
+  if (raw.includes('503') || raw.includes('UNAVAILABLE') || clean.toLowerCase().includes('high demand')) {
+    return {
+      status: 503,
+      message:
+        'Free Gemini models are temporarily experiencing a high-demand spike (503). Your video is still ready—click Retry Quality Review in a few seconds.',
+    };
+  }
+  return { status: 500, message: clean || 'Upstream AI agent request failed.' };
 }
 
 function isSafePublicUrl(rawUrl: string): boolean {
@@ -854,17 +879,25 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
       }
 
       const safeVoice = ALLOWED_VOICES.has(voiceName) ? voiceName : 'Kore';
-      const ttsModels = expressive
-        ? [TTS_EXPRESSIVE_MODEL, TTS_LITE_MODEL]
-        : [TTS_LITE_MODEL, TTS_EXPRESSIVE_MODEL];
+      const ttsAttempts = expressive
+        ? [
+            { model: TTS_EXPRESSIVE_MODEL, delayAfterMs: 1200 },
+            { model: TTS_LITE_MODEL, delayAfterMs: 2200 },
+            { model: TTS_EXPRESSIVE_MODEL, delayAfterMs: 0 },
+          ]
+        : [
+            { model: TTS_LITE_MODEL, delayAfterMs: 1200 },
+            { model: TTS_EXPRESSIVE_MODEL, delayAfterMs: 2200 },
+            { model: TTS_LITE_MODEL, delayAfterMs: 0 },
+          ];
 
       const ttsClient = getTtsClient();
       let response;
-      let modelUsed = ttsModels[0];
+      let modelUsed = ttsAttempts[0].model;
       let lastErr: unknown;
 
-      for (let i = 0; i < ttsModels.length; i++) {
-        modelUsed = ttsModels[i];
+      for (let i = 0; i < ttsAttempts.length; i++) {
+        modelUsed = ttsAttempts[i].model;
         try {
           response = await ttsClient.models.generateContent({
             model: modelUsed,
@@ -893,8 +926,9 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
           break;
         } catch (err) {
           lastErr = err;
-          if (i < ttsModels.length - 1 && shouldFallbackModel(err)) {
-            await new Promise((r) => setTimeout(r, 450));
+          if (i < ttsAttempts.length - 1 && shouldFallbackModel(err)) {
+            const jitter = Math.floor(Math.random() * 300);
+            await new Promise((r) => setTimeout(r, ttsAttempts[i].delayAfterMs + jitter));
             continue;
           }
           throw err;

@@ -801,6 +801,13 @@ export default function App() {
             scenes={scenes}
             ffmpegAvailable={ffmpegAvailable}
             onRunPipeline={handleRunPipeline}
+            onRetryQualityReview={() =>
+              runQualityReview(
+                analysis?.projectTitle || 'FrameCast Studio Video',
+                scenes,
+                landmarks
+              )
+            }
             isPipelineRunning={isPipelineRunning}
           />
         </section>

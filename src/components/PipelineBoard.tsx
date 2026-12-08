@@ -8,11 +8,12 @@ interface PipelineBoardProps {
   scenes: StoryboardScene[];
   ffmpegAvailable: boolean;
   onRunPipeline: () => void;
+  onRetryQualityReview?: () => void;
   isPipelineRunning: boolean;
 }
 
 const FREE_STACK_ROWS = [
-  { component: 'Content & Script LLM', tool: 'Gemini 4 Hydrogen', tier: 'Free Tier API' },
+  { component: 'Content & Script LLM', tool: 'Gemini 4 Hydrogen / 3.1 Flash Lite', tier: 'Free Tier API' },
   { component: 'Storyboard & Visual Director', tool: 'Gemini 4 Hydrogen JSON Engine', tier: 'Free Tier API' },
   { component: 'Presenter Face Tracking', tool: 'Gemini Vision Landmarks + Neural Mesh Canvas', tier: 'Free Tier + Local GPU' },
   { component: 'Voice Synthesis (TTS)', tool: 'Gemini 3.8 Flash Lite TTS / Flash TTS (24kHz WAV)', tier: 'Free Tier API' },
@@ -34,7 +35,13 @@ function StageStatusMark({ status }: { status: AgentStageState['status'] }) {
   return <Circle className="w-4 h-4 text-slate-300 shrink-0" />;
 }
 
-function StageCard({ stage }: { stage: AgentStageState }) {
+function StageCard({
+  stage,
+  onRetry,
+}: {
+  stage: AgentStageState;
+  onRetry?: () => void;
+}) {
   const borderClass =
     stage.status === 'running'
       ? 'border-blue-500 bg-blue-50/30'
@@ -63,6 +70,18 @@ function StageCard({ stage }: { stage: AgentStageState }) {
       </div>
 
       <p className="text-xs text-slate-700 leading-relaxed">{stage.detail}</p>
+
+      {stage.status === 'error' && onRetry && (
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="px-3 py-1.5 text-xs font-medium text-red-700 bg-white border border-red-200 hover:bg-red-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            Retry Stage
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -74,6 +93,7 @@ export function PipelineBoard({
   scenes,
   ffmpegAvailable,
   onRunPipeline,
+  onRetryQualityReview,
   isPipelineRunning,
 }: PipelineBoardProps) {
   const byId = (id: AgentStageState['id']) => stages.find((s) => s.id === id)!;
@@ -142,7 +162,10 @@ export function PipelineBoard({
         {/* Layer 3: Video Composer + Quality Review Agent */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <StageCard stage={composerStage} />
-          <StageCard stage={reviewStage} />
+          <StageCard
+            stage={reviewStage}
+            onRetry={scenes.length > 0 ? onRetryQualityReview : undefined}
+          />
         </div>
       </div>
 
