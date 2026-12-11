@@ -507,7 +507,7 @@ Source material:
 ${extractedText.slice(0, 24000)}`,
         config: {
           systemInstruction:
-            `You are a senior multilingual broadcast scriptwriter and content strategist. Write natural, engaging spoken narration in ${langMeta.name} meant to be delivered on camera by a talking presenter. Avoid stage brackets, markdown symbols, or robotic phrasing in the spoken script.`,
+            `You are a senior multilingual documentary & cinema scriptwriter. Write vivid, natural voiceover narration in ${langMeta.name} designed to accompany realistic full-screen cinema footage. Avoid stage brackets, markdown symbols, or references to an on-camera presenter.`,
           ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
           responseMimeType: 'application/json',
           responseSchema: {
@@ -556,7 +556,7 @@ ${extractedText.slice(0, 24000)}`,
     }
   });
 
-  // Stage 3: Storyboard Agent & Visual Asset Agent
+  // Stage 3: Cinematography & Shot Director Agent
   router.post('/agents/storyboard', async (req: Request, res: Response) => {
     try {
       const {
@@ -565,7 +565,8 @@ ${extractedText.slice(0, 24000)}`,
         presentationScript,
         keyTakeaways = [],
         sceneCount = 4,
-        preferredFraming = 'full-body-left',
+        preferredColorGrade = 'cinematic-teal',
+        preferredOverlayStyle = 'lower-third',
         language = 'en',
       }: {
         projectTitle?: string;
@@ -573,12 +574,13 @@ ${extractedText.slice(0, 24000)}`,
         presentationScript?: string;
         keyTakeaways?: string[];
         sceneCount?: number;
-        preferredFraming?: 'full-body-left' | 'full-body-right' | 'split' | 'pip' | 'full';
+        preferredColorGrade?: string;
+        preferredOverlayStyle?: string;
         language?: string;
       } = req.body ?? {};
 
       if (!presentationScript || typeof presentationScript !== 'string') {
-        res.status(400).json({ error: 'Missing presentationScript for Storyboard Agent.' });
+        res.status(400).json({ error: 'Missing presentationScript for Cinematography Agent.' });
         return;
       }
 
@@ -588,32 +590,33 @@ ${extractedText.slice(0, 24000)}`,
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Break this presentation into exactly ${clampedScenes} sequential video scenes designed for a FULL-BODY talking presenter moving alongside AI-generated / cinematic B-roll video footage (NOT text-heavy slides).
+        contents: `Direct this story into exactly ${clampedScenes} sequential full-screen cinematic video scenes backed by REALISTIC HD footage and photography (NO presenter on screen, NO VR interfaces, NO text slides).
 
-Output Language for Narration & On-Screen Titles: ${langMeta.name} (${langMeta.nativeScriptNote})
-Project Title: ${projectTitle || 'Untitled Presentation'}
+Output Language for Voiceover Narration & Minimal Titles: ${langMeta.name} (${langMeta.nativeScriptNote})
+Project Title: ${projectTitle || 'Untitled Film'}
 Summary: ${summary || ''}
 Key Takeaways: ${Array.isArray(keyTakeaways) ? keyTakeaways.join(' | ') : ''}
-Default Framing Preference: ${preferredFraming}
+Preferred Color Grade: ${preferredColorGrade}
+Preferred Overlay Style: ${preferredOverlayStyle}
 
-Full Presentation Script:
+Full Voiceover Script:
 ${presentationScript.slice(0, 12000)}
 
-Rules:
+Cinematography Rules:
 - Write every scene's title, spoken narration, visual.headline, visual.subheadline, visual.kicker, and visual.captionHighlight strictly in ${langMeta.name}.
-- Keep every scene's spoken narration concise (${langKey === 'ml' ? '14 to 28' : '18 to 36'} words per scene) so voice synthesis and lip-sync feel punchy and rhythmic.
-- Default to visual.kind = 'ai-broll-video' for every scene so the content side plays rich full-motion video footage rather than text slides!
-- IMPORTANT: Keep visual.videoSearchQuery and visual.fallbackVideoQuery strictly in simple ENGLISH nouns (regardless of narration language) so free public-domain B-roll video search finds exact visual matches!
-  - visual.videoSearchQuery: 2 to 3 simple concrete English visual nouns (e.g. "solar panels energy", "robotics laboratory", "modern city skyline", "earth space orbit", "software engineer computer", "wind turbine landscape"). Avoid abstract buzzwords!
-  - visual.fallbackVideoQuery: a broader 1 to 2 word English visual noun fallback (e.g. "solar energy", "technology", "city timelapse", "nature landscape").
-  - visual.shotPrompt: vivid 1-sentence cinematic B-roll camera shot description (no on-screen text).
+- Keep each scene's narration rhythmic and documentary-grade (${langKey === 'ml' ? '14 to 28' : '18 to 36'} words per scene).
+- CRITICAL: Keep visual.videoSearchQuery, visual.secondaryShotQuery, and visual.fallbackVideoQuery strictly in concrete, real-world ENGLISH photography/video nouns so free HD public-domain video & photo search finds breathtaking realistic scenes!
+  - visual.videoSearchQuery: 2 to 3 vivid real-world English visual nouns for the primary HD footage (e.g., "solar power farm", "wind turbine ocean", "earth orbit space", "kerala houseboat backwaters", "city skyline sunset", "tea plantation hills"). NEVER use abstract words like "efficiency", "strategy", "workflow", or "synergy"!
+  - visual.secondaryShotQuery: a DIFFERENT complementary 2 to 3 word real-world English visual query for the mid-scene montage cut (e.g., "electric train city", "astronaut space station", "tropical waterfall forest").
+  - visual.fallbackVideoQuery: broader 1 to 2 word concrete English visual fallback (e.g., "solar energy", "nature landscape", "city night", "space earth").
+  - visual.shotPrompt: 1-sentence director's cinematography note describing lighting, lens, and motion.
   - visual.cameraMotion: vary across scenes ('dolly-in', 'pan-right', 'pan-left', 'crane-up', 'orbit-zoom').
-  - visual.bRollTheme: pick the closest visual atmosphere ('tech-network', 'energy-nature', 'urban-future', 'space-science', 'studio-abstract', 'business-workspace').
-- If preferredFraming is 'full-body-left' or 'full-body-right', alternate gently between 'full-body-left' and 'full-body-right' across scenes so the full-body presenter dynamically moves around both sides of the stage! Otherwise honor preferredFraming.
-- Keep visual.headline short (3 to 6 words in ${langMeta.name}) for a minimal broadcast lower-third chapter title.`,
+  - visual.overlayStyle: use '${preferredOverlayStyle}' primarily (scene 1 may use 'title-card' if appropriate, and 1 scene with a strong stat may use 'metric-callout').
+  - visual.colorGrade: honor '${preferredColorGrade}' (or subtly match the scene's mood from 'cinematic-teal', 'warm-documentary', 'editorial-clean', 'natural-emerald', 'nocturne-gold').
+  - Keep visual.headline short (3 to 6 words in ${langMeta.name}).`,
         config: {
           systemInstruction:
-            `You are an AI Video Cinematographer & Storyboard Director. Output strict JSON for full-body talking-presenter videos in ${langMeta.name} backed by real cinematic B-roll video footage (using English search queries for B-roll lookup).`,
+            `You are an award-winning Documentary Film Director & Cinematographer. Output strict JSON for full-screen realistic AI-directed videos in ${langMeta.name}, using concrete English visual search terms for real HD footage scouting.`,
           ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
           responseMimeType: 'application/json',
           responseSchema: {
@@ -631,36 +634,30 @@ Rules:
                       type: Type.STRING,
                       enum: ['confident', 'enthusiastic', 'thoughtful', 'urgent', 'warm'],
                     },
-                    framing: {
-                      type: Type.STRING,
-                      enum: ['full-body-left', 'full-body-right', 'split', 'pip', 'full'],
-                    },
                     estimatedDurationSec: { type: Type.NUMBER },
                     visual: {
                       type: Type.OBJECT,
                       properties: {
-                        kind: {
+                        overlayStyle: {
+                          type: Type.STRING,
+                          enum: ['clean-cinema', 'lower-third', 'metric-callout', 'title-card'],
+                        },
+                        colorGrade: {
                           type: Type.STRING,
                           enum: [
-                            'ai-broll-video',
-                            'cinematic-motion',
-                            'slide-bullets',
-                            'data-chart',
-                            'architecture-flow',
-                            'timeline-roadmap',
-                            'comparison-grid',
-                            'editorial-quote',
+                            'cinematic-teal',
+                            'warm-documentary',
+                            'editorial-clean',
+                            'natural-emerald',
+                            'nocturne-gold',
                           ],
                         },
                         kicker: { type: Type.STRING },
                         headline: { type: Type.STRING },
                         subheadline: { type: Type.STRING },
                         accentHex: { type: Type.STRING },
-                        backgroundMood: {
-                          type: Type.STRING,
-                          enum: ['midnight', 'slate', 'cobalt', 'emerald', 'warm-graphite'],
-                        },
                         videoSearchQuery: { type: Type.STRING },
+                        secondaryShotQuery: { type: Type.STRING },
                         fallbackVideoQuery: { type: Type.STRING },
                         shotPrompt: { type: Type.STRING },
                         cameraMotion: {
@@ -678,10 +675,6 @@ Rules:
                             'business-workspace',
                           ],
                         },
-                        bullets: {
-                          type: Type.ARRAY,
-                          items: { type: Type.STRING },
-                        },
                         metrics: {
                           type: Type.ARRAY,
                           items: {
@@ -693,52 +686,22 @@ Rules:
                             required: ['label', 'value'],
                           },
                         },
-                        chartData: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              label: { type: Type.STRING },
-                              value: { type: Type.NUMBER },
-                              unit: { type: Type.STRING },
-                            },
-                            required: ['label', 'value'],
-                          },
-                        },
-                        flowNodes: {
-                          type: Type.ARRAY,
-                          items: {
-                            type: Type.OBJECT,
-                            properties: {
-                              title: { type: Type.STRING },
-                              subtitle: { type: Type.STRING },
-                            },
-                            required: ['title', 'subtitle'],
-                          },
-                        },
-                        bRollMotion: {
-                          type: Type.STRING,
-                          enum: ['pan-zoom', 'parallax-grid', 'pulse-flow', 'rise-bars'],
-                        },
                         captionHighlight: { type: Type.STRING },
                       },
                       required: [
-                        'kind',
+                        'overlayStyle',
+                        'colorGrade',
                         'kicker',
                         'headline',
                         'subheadline',
                         'accentHex',
-                        'backgroundMood',
                         'videoSearchQuery',
+                        'secondaryShotQuery',
                         'fallbackVideoQuery',
                         'shotPrompt',
                         'cameraMotion',
                         'bRollTheme',
-                        'bullets',
                         'metrics',
-                        'chartData',
-                        'flowNodes',
-                        'bRollMotion',
                         'captionHighlight',
                       ],
                     },
@@ -748,7 +711,6 @@ Rules:
                     'title',
                     'narration',
                     'emotion',
-                    'framing',
                     'estimatedDurationSec',
                     'visual',
                   ],
@@ -773,33 +735,54 @@ Rules:
     }
   });
 
-  // Stage 4B: Free AI B-Roll Video Agent (Wikimedia Commons CC0 Videos + High-Res Motion Photography)
+  // Stage 4A: Realistic HD Video & Photography Scout Agent
+  // Searches free public-domain HD sources: Wikimedia Commons CC0 Videos, NASA HD Media Library,
+  // and Wikimedia High-Res Editorial Photography (with secondary montage cut shot!).
   router.post('/agents/generate-broll', async (req: Request, res: Response) => {
     try {
       const {
         videoSearchQuery = '',
+        secondaryShotQuery = '',
         fallbackVideoQuery = '',
-        sceneTitle = 'Visual B-Roll',
+        sceneTitle = 'Cinematic Footage',
         sceneIndex = 0,
       }: {
         videoSearchQuery?: string;
+        secondaryShotQuery?: string;
         fallbackVideoQuery?: string;
         sceneTitle?: string;
         sceneIndex?: number;
       } = req.body ?? {};
 
-      const queries = [
-        String(videoSearchQuery || '').trim(),
-        String(fallbackVideoQuery || '').trim(),
-        String(sceneTitle || '').trim(),
-      ]
-        .filter((q) => q.length > 1)
-        .map((q) => q.replace(/[^a-zA-Z0-9\s-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60));
+      const sanitizeQuery = (raw: string) =>
+        String(raw || '')
+          .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 60);
 
-      const isAllowedWikimediaUrl = (u?: string): u is string =>
+      const primaryQueries = [
+        sanitizeQuery(videoSearchQuery),
+        sanitizeQuery(fallbackVideoQuery),
+        sanitizeQuery(sceneTitle),
+      ].filter((q) => q.length > 1);
+
+      const secondaryQueries = [
+        sanitizeQuery(secondaryShotQuery),
+        sanitizeQuery(fallbackVideoQuery),
+        sanitizeQuery(videoSearchQuery),
+      ].filter((q) => q.length > 1);
+
+      const isAllowedMediaUrl = (u?: string): u is string =>
         typeof u === 'string' &&
         (u.startsWith('https://upload.wikimedia.org/') ||
-          u.startsWith('https://thumb.wikimedia.org/'));
+          u.startsWith('https://thumb.wikimedia.org/') ||
+          u.startsWith('https://images-assets.nasa.gov/'));
+
+      const isNonPhotoTitle = (title: string): boolean =>
+        /\b(logo|icon|map|diagram|chart|flag|coat of arms|emblem|seal|signature|poster|stamp|svg|graph|plan|blueprint|schematic|screenshot)\b/i.test(
+          title
+        );
 
       const searchWikiVideos = async (q: string) => {
         const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
@@ -807,15 +790,15 @@ Rules:
         apiUrl.searchParams.set('generator', 'search');
         apiUrl.searchParams.set('gsrnamespace', '6');
         apiUrl.searchParams.set('gsrsearch', `filetype:video ${q}`);
-        apiUrl.searchParams.set('gsrlimit', '6');
+        apiUrl.searchParams.set('gsrlimit', '8');
         apiUrl.searchParams.set('prop', 'videoinfo');
         apiUrl.searchParams.set('viprop', 'url|mime|size|derivatives|thumburl');
-        apiUrl.searchParams.set('iiurlwidth', '960');
+        apiUrl.searchParams.set('iiurlwidth', '1280');
         apiUrl.searchParams.set('format', 'json');
 
         const r = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': 'FrameCastStudio/1.0 (https://framecast.studio)' },
-          signal: AbortSignal.timeout(7500),
+          headers: { 'User-Agent': 'FrameCastStudio/2.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(7000),
         });
         if (!r.ok) return null;
         const json = (await r.json()) as {
@@ -839,9 +822,10 @@ Rules:
         const pages = Object.values(json.query?.pages || {});
         if (pages.length === 0) return null;
 
-        // Pick a valid fast-streaming WebM/MP4 derivative (offset gently by sceneIndex so adjacent scenes don't duplicate)
         for (let offset = 0; offset < pages.length; offset++) {
           const page = pages[(offset + Number(sceneIndex || 0)) % pages.length];
+          const rawTitle = page.title || sceneTitle;
+          if (isNonPhotoTitle(rawTitle)) continue;
           const info = page.videoinfo?.[0];
           if (!info) continue;
 
@@ -849,38 +833,38 @@ Rules:
           const pickDeriv =
             derivs.find(
               (d) =>
-                isAllowedWikimediaUrl(d.src) &&
+                isAllowedMediaUrl(d.src) &&
                 d.src.includes('.720p.') &&
                 (d.type?.includes('webm') || d.type?.includes('mp4'))
             ) ||
             derivs.find(
               (d) =>
-                isAllowedWikimediaUrl(d.src) &&
+                isAllowedMediaUrl(d.src) &&
+                d.src.includes('.1080p.') &&
+                (d.type?.includes('webm') || d.type?.includes('mp4'))
+            ) ||
+            derivs.find(
+              (d) =>
+                isAllowedMediaUrl(d.src) &&
                 d.src.includes('.480p.') &&
                 (d.type?.includes('webm') || d.type?.includes('mp4'))
             ) ||
             derivs.find(
               (d) =>
-                isAllowedWikimediaUrl(d.src) &&
-                d.src.includes('.360p.') &&
-                (d.type?.includes('webm') || d.type?.includes('mp4'))
-            ) ||
-            derivs.find(
-              (d) =>
-                isAllowedWikimediaUrl(d.src) &&
+                isAllowedMediaUrl(d.src) &&
                 (d.type?.includes('vp9') || d.type?.includes('webm'))
             );
 
           const rawVideo =
-            isAllowedWikimediaUrl(info.url) &&
+            isAllowedMediaUrl(info.url) &&
             (info.mime === 'video/webm' || info.mime === 'video/mp4') &&
-            (info.size || 0) < 28_000_000
+            (info.size || 0) < 32_000_000
               ? info.url.split('?')[0]
               : undefined;
 
           const videoUrl = pickDeriv?.src || rawVideo;
-          if (videoUrl && isAllowedWikimediaUrl(videoUrl)) {
-            const cleanTitle = (page.title || sceneTitle)
+          if (videoUrl && isAllowedMediaUrl(videoUrl)) {
+            const cleanTitle = rawTitle
               .replace(/^File:/i, '')
               .replace(/\.[^.]+$/, '')
               .replace(/_/g, ' ')
@@ -888,9 +872,9 @@ Rules:
             return {
               mediaKind: 'video' as const,
               videoUrl,
-              posterUrl: isAllowedWikimediaUrl(info.thumburl) ? info.thumburl : undefined,
+              posterUrl: isAllowedMediaUrl(info.thumburl) ? info.thumburl : undefined,
               title: cleanTitle,
-              sourceLabel: 'Wikimedia Commons CC0 Video',
+              sourceLabel: 'Wikimedia CC0 HD Video',
               searchQueryUsed: q,
             };
           }
@@ -898,21 +882,55 @@ Rules:
         return null;
       };
 
-      const searchWikiPhoto = async (q: string) => {
+      const searchNasaPhoto = async (q: string) => {
+        const apiUrl = new URL('https://images-api.nasa.gov/search');
+        apiUrl.searchParams.set('q', q);
+        apiUrl.searchParams.set('media_type', 'image');
+        const r = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': 'FrameCastStudio/2.0' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!r.ok) return null;
+        const json = (await r.json()) as {
+          collection?: {
+            items?: Array<{
+              data?: Array<{ title?: string }>;
+              links?: Array<{ href?: string; rel?: string }>;
+            }>;
+          };
+        };
+        const items = json.collection?.items || [];
+        for (let offset = 0; offset < Math.min(items.length, 6); offset++) {
+          const item = items[(offset + Number(sceneIndex || 0)) % items.length];
+          const href = item.links?.find((l) => l.rel === 'preview')?.href;
+          if (href && isAllowedMediaUrl(href)) {
+            return {
+              mediaKind: 'animated-image' as const,
+              imageUrl: href,
+              title: (item.data?.[0]?.title || sceneTitle).slice(0, 72),
+              sourceLabel: 'NASA Public Domain Cinema',
+              searchQueryUsed: q,
+            };
+          }
+        }
+        return null;
+      };
+
+      const searchWikiPhotos = async (q: string, skipUrl?: string) => {
         const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
         apiUrl.searchParams.set('action', 'query');
         apiUrl.searchParams.set('generator', 'search');
         apiUrl.searchParams.set('gsrnamespace', '6');
         apiUrl.searchParams.set('gsrsearch', `filetype:bitmap ${q}`);
-        apiUrl.searchParams.set('gsrlimit', '5');
+        apiUrl.searchParams.set('gsrlimit', '10');
         apiUrl.searchParams.set('prop', 'imageinfo');
-        apiUrl.searchParams.set('iiprop', 'url|mime|size');
-        apiUrl.searchParams.set('iiurlwidth', '1280');
+        apiUrl.searchParams.set('iiprop', 'url|mime|size|dimensions');
+        apiUrl.searchParams.set('iiurlwidth', '1600');
         apiUrl.searchParams.set('format', 'json');
 
         const r = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': 'FrameCastStudio/1.0 (https://framecast.studio)' },
-          signal: AbortSignal.timeout(7000),
+          headers: { 'User-Agent': 'FrameCastStudio/2.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(6500),
         });
         if (!r.ok) return null;
         const json = (await r.json()) as {
@@ -934,15 +952,22 @@ Rules:
         };
 
         const pages = Object.values(json.query?.pages || {});
-        for (const page of pages) {
+        for (let offset = 0; offset < pages.length; offset++) {
+          const page = pages[(offset + Number(sceneIndex || 0)) % pages.length];
+          const rawTitle = page.title || sceneTitle;
+          if (isNonPhotoTitle(rawTitle)) continue;
           const info = page.imageinfo?.[0];
           if (!info) continue;
           const imgUrl = info.thumburl || info.url;
+          const minW = info.width || 900;
           if (
-            isAllowedWikimediaUrl(imgUrl) &&
-            (info.mime === 'image/jpeg' || info.mime === 'image/png' || info.mime === 'image/webp')
+            imgUrl &&
+            imgUrl !== skipUrl &&
+            minW >= 720 &&
+            isAllowedMediaUrl(imgUrl) &&
+            (info.mime === 'image/jpeg' || info.mime === 'image/webp' || info.mime === 'image/png')
           ) {
-            const cleanTitle = (page.title || sceneTitle)
+            const cleanTitle = rawTitle
               .replace(/^File:/i, '')
               .replace(/\.[^.]+$/, '')
               .replace(/_/g, ' ')
@@ -951,7 +976,7 @@ Rules:
               mediaKind: 'animated-image' as const,
               imageUrl: imgUrl,
               title: cleanTitle,
-              sourceLabel: 'Wikimedia Commons Motion Visual',
+              sourceLabel: 'Wikimedia HD Photography',
               searchQueryUsed: q,
             };
           }
@@ -959,207 +984,89 @@ Rules:
         return null;
       };
 
-      // Tier 1: Real Free Streaming Video Clips
-      for (const q of queries) {
+      // Step 1: Scout Primary Realistic HD Video (Wikimedia CC0 Video)
+      let primaryResult: {
+        mediaKind: 'video' | 'animated-image' | 'procedural';
+        videoUrl?: string;
+        imageUrl?: string;
+        secondaryImageUrl?: string;
+        posterUrl?: string;
+        title: string;
+        sourceLabel: string;
+        searchQueryUsed: string;
+      } | null = null;
+
+      for (const q of primaryQueries) {
         try {
           const foundVideo = await searchWikiVideos(q);
           if (foundVideo) {
-            res.json({ bRollMedia: foundVideo });
-            return;
+            primaryResult = foundVideo;
+            break;
           }
         } catch {
-          // Try next query or tier
+          // Try next query
         }
       }
 
-      // Tier 2: High-Res Free Photography animated via 2.5D Ken Burns Camera Motion
-      for (const q of queries) {
+      // Step 2: If no live video matched, scout High-Res Realistic Photography (Wikimedia 1600px -> NASA)
+      if (!primaryResult) {
+        for (const q of primaryQueries) {
+          try {
+            const foundPhoto = await searchWikiPhotos(q);
+            if (foundPhoto) {
+              primaryResult = foundPhoto;
+              break;
+            }
+          } catch {
+            // Try next
+          }
+        }
+      }
+
+      if (!primaryResult && primaryQueries[0]) {
         try {
-          const foundPhoto = await searchWikiPhoto(q);
-          if (foundPhoto) {
-            res.json({ bRollMedia: foundPhoto });
-            return;
+          const nasaPhoto = await searchNasaPhoto(primaryQueries[0]);
+          if (nasaPhoto) {
+            primaryResult = nasaPhoto;
           }
         } catch {
-          // Try next tier
+          // Safe fallback
         }
       }
 
-      // Tier 3: Built-in 60 FPS AI-Directed Procedural Motion Video Backdrop
+      // Step 3: Scout a complementary Secondary Shot (for smooth documentary mid-scene montage crossfades!)
+      let secondaryImageUrl: string | undefined;
+      for (const sq of secondaryQueries) {
+        try {
+          const secPhoto = await searchWikiPhotos(sq, primaryResult?.imageUrl);
+          if (secPhoto?.imageUrl) {
+            secondaryImageUrl = secPhoto.imageUrl;
+            break;
+          }
+        } catch {
+          // Continue
+        }
+      }
+
+      if (primaryResult) {
+        res.json({
+          bRollMedia: {
+            ...primaryResult,
+            secondaryImageUrl,
+          },
+        });
+        return;
+      }
+
       res.json({
         bRollMedia: {
           mediaKind: 'procedural',
           title: sceneTitle,
-          sourceLabel: 'AI-Directed Motion Cinema Engine',
-          searchQueryUsed: queries[0] || sceneTitle,
+          sourceLabel: 'Cinematic Motion Engine',
+          searchQueryUsed: primaryQueries[0] || sceneTitle,
+          secondaryImageUrl,
         },
       });
-    } catch (err) {
-      const { status, message } = formatApiError(err);
-      res.status(status).json({ error: message });
-    }
-  });
-
-  // Stage 4A: Presenter Face Landmark Vision Agent (Free Gemini Vision)
-  router.post('/agents/analyze-face', async (req: Request, res: Response) => {
-    try {
-      const {
-        imageDataUrl,
-        localAssetPath,
-      }: {
-        imageDataUrl?: string;
-        localAssetPath?: string;
-      } = req.body ?? {};
-
-      let mimeType = 'image/jpeg';
-      let base64 = '';
-
-      if (typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/')) {
-        const parsed = parseDataUrl(imageDataUrl);
-        if (!parsed) {
-          res.status(400).json({ error: 'Invalid face image data URL.' });
-          return;
-        }
-        mimeType = parsed.mimeType;
-        base64 = parsed.base64;
-      } else if (
-        typeof localAssetPath === 'string' &&
-        localAssetPath.startsWith('/src/assets/images/')
-      ) {
-        const target = resolveSafePresetImage(localAssetPath);
-        if (!target) {
-          res.status(400).json({ error: 'Invalid preset presenter image path.' });
-          return;
-        }
-        base64 = fs.readFileSync(target).toString('base64');
-        mimeType = target.endsWith('.png') ? 'image/png' : 'image/jpeg';
-      } else {
-        res.status(400).json({ error: 'Provide a presenter face image.' });
-        return;
-      }
-
-      const response = await generateWithFreeTextModel((model, isFallback) => ({
-        model,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType,
-                data: base64,
-              },
-            },
-            {
-              text: `Locate the presenter's facial landmarks in this portrait image using normalized coordinates where x=0 is the left edge, x=1 is the right edge, y=0 is the top edge, and y=1 is the bottom edge of the full image.
-Be extremely accurate on mouthCenter (exact center where upper and lower lips meet), mouthWidth (width from left mouth corner to right mouth corner), upperLipY, lowerLipY, chinY (bottom edge of chin), leftEye (viewer's left eye center & bounding width/height), rightEye (viewer's right eye center & width/height), sampled natural hex colors for skinToneHex, lipToneHex, shadowToneHex (darker skin shadow), backgroundToneHex, and suggestedBodyId choosing the best-matching realistic full-body presenter build/attire ('exec-male', 'keynote-male', 'exec-female', or 'broadcast-female').`,
-            },
-          ],
-        },
-        config: {
-          ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              faceDetected: { type: Type.BOOLEAN },
-              confidence: { type: Type.NUMBER },
-              faceBox: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                  width: { type: Type.NUMBER },
-                  height: { type: Type.NUMBER },
-                },
-                required: ['x', 'y', 'width', 'height'],
-              },
-              leftEye: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                  width: { type: Type.NUMBER },
-                  height: { type: Type.NUMBER },
-                },
-                required: ['x', 'y', 'width', 'height'],
-              },
-              rightEye: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                  width: { type: Type.NUMBER },
-                  height: { type: Type.NUMBER },
-                },
-                required: ['x', 'y', 'width', 'height'],
-              },
-              leftEyebrow: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                  width: { type: Type.NUMBER },
-                },
-                required: ['x', 'y', 'width'],
-              },
-              rightEyebrow: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                  width: { type: Type.NUMBER },
-                },
-                required: ['x', 'y', 'width'],
-              },
-              mouthCenter: {
-                type: Type.OBJECT,
-                properties: {
-                  x: { type: Type.NUMBER },
-                  y: { type: Type.NUMBER },
-                },
-                required: ['x', 'y'],
-              },
-              mouthWidth: { type: Type.NUMBER },
-              mouthHeight: { type: Type.NUMBER },
-              upperLipY: { type: Type.NUMBER },
-              lowerLipY: { type: Type.NUMBER },
-              chinY: { type: Type.NUMBER },
-              skinToneHex: { type: Type.STRING },
-              lipToneHex: { type: Type.STRING },
-              shadowToneHex: { type: Type.STRING },
-              backgroundToneHex: { type: Type.STRING },
-              presenterStyleNote: { type: Type.STRING },
-              suggestedBodyId: {
-                type: Type.STRING,
-                enum: ['exec-male', 'keynote-male', 'exec-female', 'broadcast-female'],
-              },
-            },
-            required: [
-              'faceDetected',
-              'confidence',
-              'faceBox',
-              'leftEye',
-              'rightEye',
-              'leftEyebrow',
-              'rightEyebrow',
-              'mouthCenter',
-              'mouthWidth',
-              'mouthHeight',
-              'upperLipY',
-              'lowerLipY',
-              'chinY',
-              'skinToneHex',
-              'lipToneHex',
-              'shadowToneHex',
-              'backgroundToneHex',
-              'presenterStyleNote',
-              'suggestedBodyId',
-            ],
-          },
-        },
-      }));
-
-      const landmarks = JSON.parse((response.text ?? '{}').trim());
-      res.json({ landmarks });
     } catch (err) {
       const { status, message } = formatApiError(err);
       res.status(status).json({ error: message });
@@ -1273,13 +1180,12 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
     }
   });
 
-  // Stage 5: Quality Review Agent (Gemini Validation: Lip Sync, Narration, Visual Quality)
+  // Stage 6: Quality Director Review Agent (Footage Continuity, Narration Pacing & Cinematography)
   router.post('/agents/quality-review', async (req: Request, res: Response) => {
     try {
       const {
         projectTitle,
         scenes = [],
-        faceLandmarks,
         language = 'en',
         aspectRatio = '16:9',
       }: {
@@ -1288,17 +1194,13 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
           sceneNumber: number;
           title: string;
           narration: string;
-          framing: string;
           estimatedDurationSec: number;
           actualAudioDurationSec?: number;
           hasAudio?: boolean;
-          visualKind?: string;
+          mediaKind?: string;
+          cameraMotion?: string;
+          overlayStyle?: string;
         }>;
-        faceLandmarks?: {
-          faceDetected?: boolean;
-          confidence?: number;
-          presenterStyleNote?: string;
-        };
         language?: string;
         aspectRatio?: string;
       } = req.body ?? {};
@@ -1324,37 +1226,40 @@ Be extremely accurate on mouthCenter (exact center where upper and lower lips me
       const averageWpm =
         totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : langMeta.wpmTarget;
       const audioReadyCount = scenes.filter((s) => s.hasAudio).length;
+      const realFootageCount = scenes.filter(
+        (s) => s.mediaKind === 'video' || s.mediaKind === 'animated-image'
+      ).length;
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Perform a structured broadcast Quality Review for this generated talking-presenter video.
+        contents: `Perform a structured film Quality Review for this AI-directed full-screen cinema video.
 
 Project: ${projectTitle || 'Untitled Video'}
 Output Language: ${langMeta.name} (natural target cadence ~${langMeta.wpmTarget} WPM)
 Video Aspect Ratio: ${safeAspect}
 Total Scenes: ${scenes.length}
 Measured Duration: ${totalDurationSec}s
-Measured Speaking Pace: ${averageWpm} words per minute
-Scenes with Synthesized WAV Audio: ${audioReadyCount}/${scenes.length}
-Face Landmark Tracking: detected=${Boolean(faceLandmarks?.faceDetected)}, confidence=${faceLandmarks?.confidence ?? 0.92}
+Measured Voiceover Pace: ${averageWpm} words per minute
+Scenes with Synthesized WAV Voiceover: ${audioReadyCount}/${scenes.length}
+Scenes with Real HD Footage / Photography: ${realFootageCount}/${scenes.length}
 
 Scene Breakdown:
 ${scenes
   .map(
     (s) =>
-      `Scene ${s.sceneNumber} (${s.title}) | Framing: ${s.framing} | Visual: ${s.visualKind || 'ai-broll-video'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
+      `Scene ${s.sceneNumber} (${s.title}) | Footage: ${s.mediaKind || 'video'} | Camera: ${s.cameraMotion || 'dolly-in'} | Overlay: ${s.overlayStyle || 'lower-third'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
   )
   .join('\n\n')}
 
 Evaluate exactly three checks:
-1. id: "lip-sync" (Lip Sync & Facial Landmark Alignment)
-2. id: "narration" (Narration Clarity & Pacing in ${langMeta.name} at ${averageWpm} WPM)
-3. id: "visual-quality" (Visual Variety, ${safeAspect} Stage Composition & AI B-Roll Balance)
+1. id: "footage-continuity" (HD Footage Relevance & Visual Continuity across ${realFootageCount}/${scenes.length} real media scenes)
+2. id: "narration" (Voiceover Clarity & Documentary Pacing in ${langMeta.name} at ${averageWpm} WPM)
+3. id: "cinematography" (Shot Variety, Camera Movement & ${safeAspect} Composition Balance)
 
 Also suggest up to 2 concise script polish improvements if any scene narration feels wordy or awkward — write any revisedNarration strictly in ${langMeta.name}.`,
         config: {
           systemInstruction:
-            'You are a broadcast Video Quality Review Agent. Ground your audit strictly in the actual measured metrics and scene scripts provided. Be practical, honest, and concise.',
+            'You are a Senior Film & Documentary Quality Director. Ground your audit strictly in the actual measured metrics, footage coverage, and scene voiceover scripts provided. Be practical, honest, and concise.',
           ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
           responseMimeType: 'application/json',
           responseSchema: {
@@ -1372,7 +1277,7 @@ Also suggest up to 2 concise script polish improvements if any scene narration f
                   properties: {
                     id: {
                       type: Type.STRING,
-                      enum: ['lip-sync', 'narration', 'visual-quality'],
+                      enum: ['footage-continuity', 'narration', 'cinematography'],
                     },
                     title: { type: Type.STRING },
                     status: {

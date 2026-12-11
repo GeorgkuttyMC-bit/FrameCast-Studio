@@ -6,22 +6,20 @@ import { StoryboardEditor } from './components/StoryboardEditor';
 import { StudioComposerPanel } from './components/StudioComposerPanel';
 import { TopBar } from './components/TopBar';
 import { VideoMonitor } from './components/VideoMonitor';
-import { DEFAULT_FACE_LANDMARKS, PRESENTER_PRESETS, SAMPLE_BRIEFS } from './data/presets';
+import { SAMPLE_BRIEFS, VOICE_OPTIONS } from './data/presets';
 import {
   ExportedVideoResult,
   exportFullVideo,
   ExportProgress,
-  imageUrlToCompressedDataUrl,
 } from './engine/videoComposer';
 import {
   AgentStageId,
   AgentStageState,
   BRollMediaAsset,
+  CinemaColorGrade,
+  CinemaOverlayStyle,
   ContentAnalysisResult,
-  FaceLandmarks,
   getVideoDimensions,
-  HumanBodyId,
-  PresenterFraming,
   QualityReviewResult,
   SavedProjectSummary,
   StoryboardScene,
@@ -38,67 +36,59 @@ const INITIAL_STAGES: AgentStageState[] = [
     agentGroup: 'Content Processing Agent',
     modelLabel: 'PDF / DOCX / PPTX / URL',
     status: 'idle',
-    detail: 'Waiting for source brief, document upload, or public URL.',
+    detail: 'Waiting for source brief, document upload, or public article URL.',
   },
   {
     id: 'content-analysis',
-    label: '2. Script & Summary',
-    agentGroup: 'Content Processing Agent',
+    label: '2. Narrative & Script Director',
+    agentGroup: 'Scriptwriter Agent',
     modelLabel: 'gemini-4-hydrogen',
     status: 'idle',
-    detail: 'Generates executive summary, takeaways, and spoken presenter script.',
+    detail: 'Distills key ideas and writes a vivid documentary voiceover script.',
   },
   {
     id: 'storyboard',
-    label: '3. Storyboard Timeline',
-    agentGroup: 'Storyboard Agent',
+    label: '3. Cinematography Director',
+    agentGroup: 'Shot List Agent',
     modelLabel: 'gemini-4-hydrogen',
     status: 'idle',
-    detail: 'Splits script into timed scenes with framing and emotion cues.',
-  },
-  {
-    id: 'presenter-landmarks',
-    label: '4A. Full-Body & Face Tracker',
-    agentGroup: 'Presenter Generation',
-    modelLabel: 'Gemini Vision + Multi-Viseme Rig',
-    status: 'idle',
-    detail: 'Maps eyes, lips, and jaw onto a moving full-body studio presenter.',
+    detail: 'Directs scene timing, camera motion, color grade, and dual visual queries.',
   },
   {
     id: 'visual-assets',
-    label: '4B. AI B-Roll Video Agent',
-    agentGroup: 'Visual Video Agent',
-    modelLabel: 'Gemini + Free CC0 Video',
+    label: '4A. Realistic HD Footage Agent',
+    agentGroup: 'Multi-Source Media Scout',
+    modelLabel: 'Wikimedia CC0 Video + NASA + 1600px Photo',
     status: 'idle',
-    detail: 'Matches content-aware CC0 B-roll videos & 60fps cinema backdrops per scene.',
+    detail: 'Scouts authentic HD videos, NASA imagery, and cutaway shots per scene.',
   },
   {
     id: 'voice-tts',
-    label: '4C. Voice Generation',
-    agentGroup: 'TTS Engine',
+    label: '4B. Voiceover Narration Agent',
+    agentGroup: 'Multilingual TTS Engine',
     modelLabel: 'gemini-3.8-flash-lite-tts',
     status: 'idle',
-    detail: 'Synthesizes 24kHz WAV narration audio files for each scene.',
+    detail: 'Synthesizes 24kHz WAV documentary narration audio for each scene.',
   },
   {
     id: 'video-composer',
-    label: '5. Video Composer',
-    agentGroup: 'Assembly & Compositing',
+    label: '5. Cinema Video Composer',
+    agentGroup: 'Assembly & Color Grading',
     modelLabel: 'HD Canvas + FFmpeg H.264',
     status: 'idle',
-    detail: 'Composites talking presenter, animated visuals, captions, and audio into MP4.',
+    detail: 'Composites dual-shot crossfades, camera motion, color grade, captions & audio.',
   },
   {
     id: 'quality-review',
-    label: '6. Quality Review Agent',
-    agentGroup: 'Gemini Validation',
+    label: '6. Quality Director Review',
+    agentGroup: 'Gemini Cinema Audit',
     modelLabel: 'gemini-4-hydrogen',
     status: 'idle',
-    detail: 'Audits lip-sync tracking, speaking pace (WPM), and visual contrast.',
+    detail: 'Audits footage continuity, narration pace (WPM), and cinema composition.',
   },
 ];
 
-const RECENT_STORAGE_KEY = 'framecast_recent_runs_v1';
+const RECENT_STORAGE_KEY = 'framecast_recent_cinema_runs_v2';
 
 async function postJson<T>(url: string, payload: unknown): Promise<T> {
   const resp = await fetch(url, {
@@ -120,12 +110,12 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
     }
     if (resp.status === 404) {
       throw new Error(
-        `API route ${url} returned 404. Redeploy with api/index.ts and vercel.json and configure GEMINI_API_KEY in your environment variables.`
+        `API route ${url} returned 404. Verify api/index.ts is deployed and GEMINI_API_KEY is configured.`
       );
     }
     if (resp.status >= 500) {
       throw new Error(
-        `Server returned ${resp.status} for ${url}. Verify GEMINI_API_KEY is configured in your environment variables and redeploy.`
+        `Server returned ${resp.status} for ${url}. Verify GEMINI_API_KEY is configured in your environment variables.`
       );
     }
     throw new Error(`Request failed (${resp.status})`);
@@ -137,18 +127,11 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<WorkspaceTab>('studio');
   const [ffmpegAvailable, setFfmpegAvailable] = useState(true);
 
-  // Presenter & voice state
-  const defaultPreset = PRESENTER_PRESETS[0];
-  const [presenterName, setPresenterName] = useState(defaultPreset.name);
-  const [presenterImageSrc, setPresenterImageSrc] = useState(defaultPreset.imageUrl);
-  const [humanBodyId, setHumanBodyId] = useState<HumanBodyId>(defaultPreset.defaultBodyId);
-  const [isCustomFace, setIsCustomFace] = useState(false);
-  const [landmarks, setLandmarks] = useState<FaceLandmarks>(DEFAULT_FACE_LANDMARKS);
-  const [isAnalyzingFace, setIsAnalyzingFace] = useState(false);
-  const [voicePersona, setVoicePersona] = useState<VoicePersona>(defaultPreset.recommendedVoice);
-  const [voiceStyle, setVoiceStyle] = useState(defaultPreset.voiceStyle);
+  // Cinema format, look & voiceover state
+  const [voicePersona, setVoicePersona] = useState<VoicePersona>('Charon');
   const [expressiveTts, setExpressiveTts] = useState(false);
-  const [defaultFraming, setDefaultFraming] = useState<PresenterFraming>('full-body-left');
+  const [defaultColorGrade, setDefaultColorGrade] = useState<CinemaColorGrade>('cinematic-teal');
+  const [defaultOverlayStyle, setDefaultOverlayStyle] = useState<CinemaOverlayStyle>('lower-third');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('16:9');
   const [language, setLanguage] = useState<VideoLanguage>('en');
 
@@ -183,7 +166,7 @@ export default function App() {
   const [exportedVideo, setExportedVideo] = useState<ExportedVideoResult | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  // Recent projects list in localStorage
+  // Recent projects in localStorage
   const [recentRuns, setRecentRuns] = useState<SavedProjectSummary[]>(() => {
     try {
       const stored = localStorage.getItem(RECENT_STORAGE_KEY);
@@ -214,6 +197,10 @@ export default function App() {
     };
   }, []);
 
+  const currentVoiceStyle =
+    VOICE_OPTIONS.find((v) => v.id === voicePersona)?.styleHint ||
+    'Measured, cinematic documentary narrator with clear articulation';
+
   const jumpToSection = useCallback((section: WorkspaceTab) => {
     setActiveSection(section);
     const el = document.getElementById(section);
@@ -226,64 +213,15 @@ export default function App() {
     setStages((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
   }, []);
 
-  // Analyze facial landmarks with Gemini Vision (always sends compact compressed JPEG data URL so it works identically on local Express & Vercel serverless)
-  const analyzePresenterFace = useCallback(
-    async (src: string): Promise<FaceLandmarks> => {
-      setIsAnalyzingFace(true);
-      try {
-        const compactDataUrl = await imageUrlToCompressedDataUrl(src, 720);
-        const resp = await postJson<{ landmarks: FaceLandmarks }>('/api/agents/analyze-face', {
-          imageDataUrl: compactDataUrl,
-        });
-        if (resp.landmarks && resp.landmarks.mouthCenter) {
-          setLandmarks(resp.landmarks);
-          if (resp.landmarks.suggestedBodyId) {
-            setHumanBodyId(resp.landmarks.suggestedBodyId);
-          }
-          return resp.landmarks;
-        }
-        return landmarks;
-      } catch {
-        return landmarks;
-      } finally {
-        setIsAnalyzingFace(false);
-      }
-    },
-    [landmarks]
-  );
-
-  const handleSelectPresetPresenter = (presetId: string) => {
-    const preset = PRESENTER_PRESETS.find((p) => p.id === presetId);
-    if (!preset) return;
-    setPresenterName(preset.name);
-    setPresenterImageSrc(preset.imageUrl);
-    setHumanBodyId(preset.defaultBodyId);
-    setIsCustomFace(false);
-    setVoicePersona(preset.recommendedVoice);
-    setVoiceStyle(preset.voiceStyle);
-    analyzePresenterFace(preset.imageUrl);
-  };
-
-  const handleUploadFaceDataUrl = (dataUrl: string, label: string) => {
-    setPresenterImageSrc(dataUrl);
-    setPresenterName(label);
-    setIsCustomFace(true);
-    analyzePresenterFace(dataUrl);
-  };
-
-  // Run Quality Review Agent
+  // Run Quality Director Review Agent
   const runQualityReview = useCallback(
-    async (
-      currentTitle: string,
-      currentScenes: StoryboardScene[],
-      currentLandmarks: FaceLandmarks
-    ) => {
+    async (currentTitle: string, currentScenes: StoryboardScene[]) => {
       if (currentScenes.length === 0) return;
       const t0 = performance.now();
       setIsReviewLoading(true);
       updateStage('quality-review', {
         status: 'running',
-        detail: 'Validating lip-sync tracking, WPM pacing, and visual balance...',
+        detail: 'Auditing HD footage continuity, narration WPM pacing, and cinematography…',
       });
       try {
         const review = await postJson<QualityReviewResult>('/api/agents/quality-review', {
@@ -292,13 +230,13 @@ export default function App() {
             sceneNumber: s.sceneNumber,
             title: s.title,
             narration: s.narration,
-            framing: s.framing,
             estimatedDurationSec: s.estimatedDurationSec,
             actualAudioDurationSec: s.actualAudioDurationSec,
             hasAudio: Boolean(s.audioDataUrl),
-            visualKind: s.visual.kind,
+            mediaKind: s.visual.bRollMedia?.mediaKind || 'procedural',
+            cameraMotion: s.visual.cameraMotion,
+            overlayStyle: s.visual.overlayStyle,
           })),
-          faceLandmarks: currentLandmarks,
           language,
           aspectRatio,
         });
@@ -306,7 +244,7 @@ export default function App() {
         updateStage('quality-review', {
           status: 'done',
           durationMs: performance.now() - t0,
-          detail: `${review.averageWpm} WPM · ${review.overallVerdict === 'ready' ? 'Broadcast Ready' : 'Polish suggestions available'}`,
+          detail: `${review.averageWpm} WPM · ${review.overallVerdict === 'ready' ? 'Cinema Ready' : 'Polish suggestions available'}`,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Quality review failed.';
@@ -318,7 +256,7 @@ export default function App() {
     [updateStage, language, aspectRatio]
   );
 
-  // Full Multi-Agent Pipeline Orchestrator
+  // Full 7-Stage Cinema Multi-Agent Pipeline Orchestrator
   const handleRunPipeline = async () => {
     setPipelineError(null);
     setIsPipelineRunning(true);
@@ -337,16 +275,16 @@ export default function App() {
     );
 
     try {
-      // Stage 1: Content Processing Agent — Extraction
+      // Stage 1: Content Extractor Agent
       const t1 = performance.now();
       updateStage('content-extract', {
         status: 'running',
         detail:
           sourceMode === 'file'
-            ? `Extracting text from ${uploadedFile?.name || 'uploaded document'}...`
+            ? `Extracting text from ${uploadedFile?.name || 'uploaded document'}…`
             : sourceMode === 'url'
-              ? `Reading public URL with Gemini URL Context...`
-              : 'Normalizing source text brief...',
+              ? 'Reading public URL with Gemini URL Context…'
+              : 'Normalizing source story brief…',
       });
 
       const extractRes = await postJson<{ extractedText: string; charCount: number }>(
@@ -363,14 +301,14 @@ export default function App() {
       updateStage('content-extract', {
         status: 'done',
         durationMs: performance.now() - t1,
-        detail: `Extracted ${extractRes.charCount.toLocaleString()} characters of structured content.`,
+        detail: `Extracted ${extractRes.charCount.toLocaleString()} characters of structured story content.`,
       });
 
-      // Stage 2: Content Processing Agent — Gemini Analysis & Script
+      // Stage 2: Narrative & Script Director Agent
       const t2 = performance.now();
       updateStage('content-analysis', {
         status: 'running',
-        detail: 'Analyzing key takeaways and drafting spoken presenter script...',
+        detail: 'Analyzing core narrative arc and drafting cinematic documentary voiceover…',
       });
 
       const analysisRes = await postJson<ContentAnalysisResult>('/api/agents/analyze-and-script', {
@@ -384,14 +322,14 @@ export default function App() {
       updateStage('content-analysis', {
         status: 'done',
         durationMs: performance.now() - t2,
-        detail: `Generated "${analysisRes.projectTitle}" (${analysisRes.keyTakeaways.length} takeaways).`,
+        detail: `Scripted "${analysisRes.projectTitle}" (${analysisRes.keyTakeaways.length} visual story beats).`,
       });
 
-      // Stage 3: Storyboard & AI B-Roll Cinematography Blueprints
+      // Stage 3: Cinematography & Shot Director Agent
       const t3 = performance.now();
       updateStage('storyboard', {
         status: 'running',
-        detail: `Directing ${sceneCount}-scene storyboard, stage blocking, and B-roll video queries...`,
+        detail: `Directing ${sceneCount}-scene cinema shot list, dual footage queries, and camera motion…`,
       });
 
       const storyboardRes = await postJson<{ scenes: StoryboardScene[] }>('/api/agents/storyboard', {
@@ -400,13 +338,29 @@ export default function App() {
         presentationScript: analysisRes.presentationScript,
         keyTakeaways: analysisRes.keyTakeaways,
         sceneCount,
-        preferredFraming: defaultFraming,
+        preferredOverlayStyle: defaultOverlayStyle,
+        preferredColorGrade: defaultColorGrade,
         language,
       });
 
-      const initialScenes = storyboardRes.scenes.map((s) => ({
+      const initialScenes = storyboardRes.scenes.map((s, idx) => ({
         ...s,
         audioLoading: true,
+        visual: {
+          ...s.visual,
+          colorGrade: s.visual.colorGrade || defaultColorGrade,
+          overlayStyle:
+            idx === 0 && defaultOverlayStyle === 'lower-third'
+              ? s.visual.overlayStyle || 'title-card'
+              : defaultOverlayStyle,
+          bRollMedia: {
+            mediaKind: 'procedural' as const,
+            title: s.title,
+            sourceLabel: 'Scouting HD Footage…',
+            searchQueryUsed: s.visual.videoSearchQuery || s.title,
+            loading: true,
+          },
+        },
       }));
       setScenes(initialScenes);
       setActiveSceneIndex(0);
@@ -414,58 +368,47 @@ export default function App() {
       updateStage('storyboard', {
         status: 'done',
         durationMs: performance.now() - t3,
-        detail: `Created ${initialScenes.length} full-body scenes with AI B-roll shot direction.`,
+        detail: `Directed ${initialScenes.length} full-screen cinema scenes with dual-shot visual cues.`,
       });
 
-      // Stage 4: 3 True Parallel Branches — 4A Face Landmarks + 4B AI B-Roll Videos + 4C Voice TTS
-      const t4Face = performance.now();
-      updateStage('presenter-landmarks', {
-        status: 'running',
-        detail: 'Mapping facial landmarks for multi-viseme lip-sync & full-body head mount...',
-      });
-
-      const t4BRoll = performance.now();
+      // Stage 4: 2 Parallel Synthesis Branches — 4A Realistic HD Footage Scout + 4B Voiceover TTS
+      const t4Footage = performance.now();
       updateStage('visual-assets', {
         status: 'running',
-        detail: `Fetching free CC0 B-roll videos & motion cinema for ${initialScenes.length} scenes...`,
+        detail: `Scouting Wikimedia CC0 HD videos, NASA media & 1600px photography for ${initialScenes.length} scenes…`,
       });
 
       const t4Voice = performance.now();
       updateStage('voice-tts', {
         status: 'running',
-        detail: `Synthesizing ${initialScenes.length} scene audio tracks with ${voicePersona} (${expressiveTts ? 'Flash TTS' : 'Flash Lite TTS'})...`,
+        detail: `Synthesizing ${initialScenes.length} voiceover tracks with ${voicePersona} (${expressiveTts ? 'Flash TTS' : 'Flash Lite TTS'})…`,
       });
 
       const sceneDrafts: StoryboardScene[] = [...initialScenes];
+      let hdVideoHits = 0;
+      let hdPhotoHits = 0;
+      let dualShotHits = 0;
+      let footageDone = 0;
 
-      const facePromise = analyzePresenterFace(presenterImageSrc).then((lm) => {
-        updateStage('presenter-landmarks', {
-          status: 'done',
-          durationMs: performance.now() - t4Face,
-          detail: `Face landmarks locked (${Math.round(lm.confidence * 100)}% confidence) on moving full-body presenter.`,
-        });
-        return lm;
-      });
-
-      let bRollVideoHits = 0;
-      let bRollDone = 0;
-
-      const fetchOneBRoll = async (idx: number) => {
+      const scoutOneSceneFootage = async (idx: number) => {
         const current = sceneDrafts[idx];
         try {
           const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
             videoSearchQuery: current.visual.videoSearchQuery || current.title,
+            secondaryShotQuery: current.visual.secondaryShotQuery || '',
             fallbackVideoQuery: current.visual.fallbackVideoQuery || current.visual.headline,
             sceneTitle: current.title,
             sceneIndex: idx,
           });
           if (res.bRollMedia) {
-            if (res.bRollMedia.mediaKind === 'video') bRollVideoHits += 1;
+            if (res.bRollMedia.mediaKind === 'video') hdVideoHits += 1;
+            else if (res.bRollMedia.mediaKind === 'animated-image') hdPhotoHits += 1;
+            if (res.bRollMedia.secondaryImageUrl) dualShotHits += 1;
             sceneDrafts[idx] = {
               ...sceneDrafts[idx],
               visual: {
                 ...sceneDrafts[idx].visual,
-                bRollMedia: res.bRollMedia,
+                bRollMedia: { ...res.bRollMedia, loading: false },
               },
             };
           }
@@ -477,35 +420,33 @@ export default function App() {
               bRollMedia: {
                 mediaKind: 'procedural',
                 title: current.title,
-                sourceLabel: 'AI-Directed Motion Cinema Engine',
+                sourceLabel: 'Atmospheric Cinema Backdrop',
                 searchQueryUsed: current.visual.videoSearchQuery || current.title,
+                loading: false,
               },
             },
           };
         }
-        bRollDone += 1;
+        footageDone += 1;
         setScenes([...sceneDrafts]);
         updateStage('visual-assets', {
           status: 'running',
-          detail: `Prepared ${bRollDone}/${sceneDrafts.length} AI B-roll scenes (${bRollVideoHits} live CC0 videos)...`,
+          detail: `Scouted ${footageDone}/${sceneDrafts.length} scenes (${hdVideoHits} HD videos, ${hdPhotoHits} 1600px stills, ${dualShotHits} cutaway pairs)…`,
         });
       };
 
-      const bRollPromise = (async () => {
+      const footagePromise = (async () => {
         for (let i = 0; i < sceneDrafts.length; i += 2) {
-          const batch = [fetchOneBRoll(i)];
+          const batch = [scoutOneSceneFootage(i)];
           if (i + 1 < sceneDrafts.length) {
-            batch.push(fetchOneBRoll(i + 1));
+            batch.push(scoutOneSceneFootage(i + 1));
           }
           await Promise.all(batch);
         }
         updateStage('visual-assets', {
           status: 'done',
-          durationMs: performance.now() - t4BRoll,
-          detail:
-            bRollVideoHits > 0
-              ? `Matched ${bRollVideoHits} live CC0 B-roll videos + ${sceneDrafts.length - bRollVideoHits} motion cinema scenes.`
-              : `Prepared ${sceneDrafts.length} AI-directed motion cinema scenes.`,
+          durationMs: performance.now() - t4Footage,
+          detail: `Matched ${hdVideoHits} live HD videos + ${hdPhotoHits} 1600px cinema stills (${dualShotHits} dual-shot cuts).`,
         });
       })();
 
@@ -520,7 +461,7 @@ export default function App() {
           }>('/api/agents/generate-voice', {
             text: scene.narration,
             voiceName: voicePersona,
-            style: `${voiceStyle}; ${scene.emotion} tone`,
+            style: `${currentVoiceStyle}; ${scene.emotion} tone`,
             expressive: expressiveTts,
             language,
           });
@@ -543,7 +484,7 @@ export default function App() {
         setScenes([...sceneDrafts]);
         updateStage('voice-tts', {
           status: 'running',
-          detail: `Synthesized ${voicedOk} of ${sceneDrafts.length} WAV narration tracks...`,
+          detail: `Synthesized ${voicedOk} of ${sceneDrafts.length} WAV narration tracks…`,
         });
       };
 
@@ -555,38 +496,42 @@ export default function App() {
           }
           await Promise.all(batch);
         }
+        const totalAudio = sceneDrafts.reduce(
+          (sum, x) => sum + (x.actualAudioDurationSec || x.estimatedDurationSec),
+          0
+        );
         updateStage('voice-tts', {
           status: voicedOk > 0 ? 'done' : 'error',
           durationMs: performance.now() - t4Voice,
           detail:
             voicedOk > 0
-              ? `${voicedOk}/${sceneDrafts.length} 24kHz WAV tracks ready (${sceneDrafts.reduce((s, x) => s + (x.actualAudioDurationSec || x.estimatedDurationSec), 0).toFixed(1)}s total).`
+              ? `${voicedOk}/${sceneDrafts.length} 24kHz WAV tracks ready (${totalAudio.toFixed(1)}s total).`
               : 'Voice synthesis encountered an error. You can retry per scene in Storyboard.',
         });
       })();
 
-      const [lockedLandmarks] = await Promise.all([facePromise, bRollPromise, voicePromise]);
-      const voicedScenes = sceneDrafts;
+      await Promise.all([footagePromise, voicePromise]);
+      const finalScenes = [...sceneDrafts];
 
-      // Stage 5: Video Composer Ready
-      const totalDur = voicedScenes.reduce(
+      // Stage 5: Cinema Video Composer Ready
+      const totalDur = finalScenes.reduce(
         (acc, s) => acc + (s.actualAudioDurationSec || s.estimatedDurationSec || 6),
         0
       );
       const dims = getVideoDimensions(aspectRatio);
       updateStage('video-composer', {
         status: 'done',
-        detail: `${aspectRatio} (${dims.width}×${dims.height}) timeline assembled (${totalDur.toFixed(1)}s). Ready for live playback & export.`,
+        detail: `${aspectRatio} (${dims.width}×${dims.height}) graded cinema timeline assembled (${totalDur.toFixed(1)}s). Ready for playback & MP4 export.`,
       });
 
-      // Stage 6: Quality Review Agent (Gemini Validation)
-      await runQualityReview(analysisRes.projectTitle, voicedScenes, lockedLandmarks);
+      // Stage 6: Quality Director Review Agent
+      await runQualityReview(analysisRes.projectTitle, finalScenes);
 
       const nextSummary: SavedProjectSummary = {
         id: `${Date.now()}`,
         title: analysisRes.projectTitle,
         updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        sceneCount: voicedScenes.length,
+        sceneCount: finalScenes.length,
         durationSec: Number(totalDur.toFixed(1)),
         voice: voicePersona,
       };
@@ -600,7 +545,7 @@ export default function App() {
         return updated;
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Agentic pipeline failed.';
+      const message = err instanceof Error ? err.message : 'Agentic cinema pipeline failed.';
       setPipelineError(message);
       setStages((prev) =>
         prev.map((s) => (s.status === 'running' ? { ...s, status: 'error', detail: message } : s))
@@ -634,7 +579,7 @@ export default function App() {
         {
           text: narrationText,
           voiceName: voicePersona,
-          style: `${voiceStyle}; ${target.emotion} tone`,
+          style: `${currentVoiceStyle}; ${target.emotion} tone`,
           expressive: expressiveTts,
           language,
         }
@@ -675,9 +620,10 @@ export default function App() {
     try {
       const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
         videoSearchQuery: target.visual.videoSearchQuery || target.title,
+        secondaryShotQuery: target.visual.secondaryShotQuery || '',
         fallbackVideoQuery: target.visual.fallbackVideoQuery || target.visual.headline,
         sceneTitle: target.title,
-        sceneIndex: idx + Math.floor(Math.random() * 4),
+        sceneIndex: idx + Math.floor(Math.random() * 5) + 1,
       });
       if (res.bRollMedia) {
         setScenes((prev) =>
@@ -687,8 +633,7 @@ export default function App() {
                   ...s,
                   visual: {
                     ...s.visual,
-                    kind: 'ai-broll-video',
-                    bRollMedia: res.bRollMedia,
+                    bRollMedia: { ...res.bRollMedia, loading: false },
                   },
                 }
               : s
@@ -696,7 +641,7 @@ export default function App() {
         );
       }
     } catch {
-      // Keep current scene visual if network lookup fails
+      // Keep current scene footage if network lookup fails
     } finally {
       setBRollLoadingSceneId(null);
     }
@@ -717,11 +662,7 @@ export default function App() {
     try {
       const result = await exportFullVideo({
         scenes,
-        projectTitle: analysis?.projectTitle || 'FrameCast Studio Presentation',
-        presenterName,
-        presenterImageSrc,
-        humanBodyId,
-        landmarks,
+        projectTitle: analysis?.projectTitle || 'FrameCast Cinema',
         showSubtitles,
         aspectRatio,
         onProgress: setExportProgress,
@@ -768,43 +709,35 @@ export default function App() {
           </div>
         )}
 
-        {/* SECTION 1: STUDIO COMPOSER & LIVE TALKING-PRESENTER MONITOR */}
+        {/* SECTION 1: CINEMA DIRECTOR CONTROLS & LIVE HD VIDEO MONITOR */}
         <section id="studio" className="scroll-mt-20 space-y-6">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-                Agentic Presenter Video Studio
+                Agentic Realistic Video Studio
               </h1>
               <p className="text-sm text-slate-600 mt-1">
-                Attach a presenter face photo and content source to generate a full-body moving presenter paired with content-matched AI B-roll videos—all workflows in one unified window.
+                Turn any brief, document, or URL into a full-screen realistic HD video with multi-shot cuts, film color grading, and multilingual AI voiceover.
               </p>
             </div>
             <div className="text-xs text-slate-500">
-              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Free CC0 Video ·{' '}
+              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Wikimedia & NASA HD ·{' '}
               {ffmpegAvailable ? 'FFmpeg H.264 MP4' : 'HD Browser Video'}
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 5 Columns: Face & Source Input Controls */}
+            {/* Left 5 Columns: Cinema Format, Voiceover & Source Input */}
             <div className="lg:col-span-5">
               <StudioComposerPanel
-                presenterName={presenterName}
-                onPresenterNameChange={setPresenterName}
-                presenterImageSrc={presenterImageSrc}
-                humanBodyId={humanBodyId}
-                onHumanBodyIdChange={setHumanBodyId}
-                isCustomFace={isCustomFace}
-                onSelectPresetPresenter={handleSelectPresetPresenter}
-                onUploadFaceDataUrl={handleUploadFaceDataUrl}
-                landmarks={landmarks}
-                isAnalyzingFace={isAnalyzingFace}
                 voicePersona={voicePersona}
                 onVoicePersonaChange={setVoicePersona}
                 expressiveTts={expressiveTts}
                 onExpressiveTtsChange={setExpressiveTts}
-                defaultFraming={defaultFraming}
-                onDefaultFramingChange={setDefaultFraming}
+                defaultColorGrade={defaultColorGrade}
+                onDefaultColorGradeChange={setDefaultColorGrade}
+                defaultOverlayStyle={defaultOverlayStyle}
+                onDefaultOverlayStyleChange={setDefaultOverlayStyle}
                 aspectRatio={aspectRatio}
                 onAspectRatioChange={setAspectRatio}
                 language={language}
@@ -828,25 +761,22 @@ export default function App() {
               />
             </div>
 
-            {/* Right 7 Columns: Live Broadcast Monitor + Compact Execution Summary */}
+            {/* Right 7 Columns: Live Full-Screen Cinema Monitor + Compact Pipeline Progress */}
             <div className="lg:col-span-7 space-y-6 lg:sticky lg:top-20">
               <VideoMonitor
                 projectTitle={analysis?.projectTitle || 'FrameCast Studio'}
-                presenterName={presenterName}
-                presenterImageSrc={presenterImageSrc}
-                humanBodyId={humanBodyId}
-                landmarks={landmarks}
                 scenes={scenes}
                 activeSceneIndex={activeSceneIndex}
                 onSelectSceneIndex={setActiveSceneIndex}
-                defaultFraming={defaultFraming}
+                defaultColorGrade={defaultColorGrade}
+                defaultOverlayStyle={defaultOverlayStyle}
                 aspectRatio={aspectRatio}
                 language={language}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
               />
 
-              {/* Compact Live Progress Bar */}
+              {/* Compact Live 7-Stage Pipeline Progress */}
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -860,15 +790,15 @@ export default function App() {
                         {activeRunningStage
                           ? activeRunningStage.label
                           : completedStagesCount === stages.length
-                            ? 'All 8 Agent Workflows Complete'
-                            : 'Live Agentic Pipeline Progress'}
+                            ? 'All 7 Cinema Agent Stages Complete'
+                            : 'Live 7-Stage Cinema Pipeline'}
                       </h2>
                       <p className="text-xs text-slate-500 mt-0.5 truncate">
                         {activeRunningStage
                           ? activeRunningStage.detail
                           : completedStagesCount === stages.length
-                            ? 'Preview above, fine-tune scenes below, or render your final video.'
-                            : 'All 8 stages update live below as your video is synthesized.'}
+                            ? 'Preview above, adjust shots below, or render your final MP4.'
+                            : 'All 7 autonomous cinema agents update live as your video is directed.'}
                       </p>
                     </div>
                   </div>
@@ -878,7 +808,7 @@ export default function App() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-8 gap-1.5">
+                <div className="grid grid-cols-7 gap-1.5">
                   {stages.map((st) => (
                     <div
                       key={st.id}
@@ -919,21 +849,16 @@ export default function App() {
 
         <hr className="border-slate-200" />
 
-        {/* SECTION 2: COMPLETE AGENT WORKFLOW & ARCHITECTURE GRAPH */}
+        {/* SECTION 2: 7-STAGE CINEMA AGENT WORKFLOW */}
         <section id="pipeline" className="scroll-mt-20">
           <PipelineBoard
             stages={stages}
             analysis={analysis}
-            landmarks={landmarks}
             scenes={scenes}
             ffmpegAvailable={ffmpegAvailable}
             onRunPipeline={handleRunPipeline}
             onRetryQualityReview={() =>
-              runQualityReview(
-                analysis?.projectTitle || 'FrameCast Studio Video',
-                scenes,
-                landmarks
-              )
+              runQualityReview(analysis?.projectTitle || 'FrameCast Cinema', scenes)
             }
             isPipelineRunning={isPipelineRunning}
           />
@@ -941,7 +866,7 @@ export default function App() {
 
         <hr className="border-slate-200" />
 
-        {/* SECTION 3: STORYBOARD & SCENE SCRIPT EDITOR */}
+        {/* SECTION 3: CINEMA STORYBOARD & SHOT EDITOR */}
         <section id="storyboard" className="scroll-mt-20">
           <StoryboardEditor
             scenes={scenes}
@@ -959,21 +884,17 @@ export default function App() {
 
         <hr className="border-slate-200" />
 
-        {/* SECTION 4: QUALITY REVIEW & FINAL MP4 EXPORT */}
+        {/* SECTION 4: QUALITY DIRECTOR REVIEW & FINAL MP4 EXPORT */}
         <section id="export" className="scroll-mt-20">
           <ExportAndReviewPanel
-            projectTitle={analysis?.projectTitle || 'FrameCast Studio Video'}
+            projectTitle={analysis?.projectTitle || 'FrameCast Cinema'}
             scenes={scenes}
             aspectRatio={aspectRatio}
             language={language}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
             onRunQualityReview={() =>
-              runQualityReview(
-                analysis?.projectTitle || 'FrameCast Studio Video',
-                scenes,
-                landmarks
-              )
+              runQualityReview(analysis?.projectTitle || 'FrameCast Cinema', scenes)
             }
             onApplyScriptPolish={handleApplyScriptPolish}
             exportProgress={exportProgress}
@@ -988,8 +909,8 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>FrameCast Studio · Agentic Talking-Presenter Video Production</span>
-          <span>Powered by Free-Tier Gemini 4 Hydrogen, Gemini 3.8 TTS, and FFmpeg MP4 Assembly</span>
+          <span>FrameCast Studio · Agentic Realistic Video Production</span>
+          <span>Powered by Free-Tier Gemini 4 Hydrogen, Gemini 3.8 TTS, Wikimedia & NASA HD Media, and FFmpeg MP4</span>
         </div>
       </footer>
     </div>

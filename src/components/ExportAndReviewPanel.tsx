@@ -54,7 +54,7 @@ export function ExportAndReviewPanel({
       <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4">
         <h2 className="text-lg font-semibold text-slate-900">Nothing ready to assemble yet</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
-          Generate a storyboard and voiceover in the Studio first, then return here to run the Quality Review Agent and export your final MP4 video.
+          Generate a storyboard and realistic HD footage in the Studio first, then return here to review quality and export your finished MP4 cinema video.
         </p>
         <button
           type="button"
@@ -73,7 +73,8 @@ export function ExportAndReviewPanel({
   );
   const voicedCount = scenes.filter((s) => Boolean(s.audioDataUrl)).length;
   const isExporting = Boolean(exportProgress && exportProgress.phase !== 'done');
-  const safeFileSlug = (projectTitle || 'framecast-video')
+  const exportExt = exportedVideo?.transcodedToMp4 ? 'mp4' : 'webm';
+  const safeFileSlug = (projectTitle || 'framecast-cinema')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '');
@@ -83,10 +84,10 @@ export function ExportAndReviewPanel({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            Quality Review & Final MP4 Assembly
+            Quality Director Review & Final MP4 Export
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Validate lip-sync alignment, narration pacing, and visual quality with Gemini, then composite and download your finished HD video.
+            Audit footage continuity, narration pacing, and cinematography with Gemini, then composite and download your finished HD video.
           </p>
         </div>
 
@@ -97,7 +98,7 @@ export function ExportAndReviewPanel({
           className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
         >
           <Film className="w-4 h-4" />
-          <span>{isExporting ? 'Assembling Video...' : 'Render & Assemble Final MP4'}</span>
+          <span>{isExporting ? 'Assembling Cinema MP4…' : 'Render & Export Final MP4'}</span>
         </button>
       </div>
 
@@ -116,11 +117,11 @@ export function ExportAndReviewPanel({
           <div className="font-mono text-lg font-semibold text-slate-900 tabular-nums mt-1">
             {totalDuration.toFixed(1)}s
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">{scenes.length} storyboard scenes</div>
+          <div className="text-xs text-slate-500 mt-0.5">{scenes.length} cinema scenes</div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Voice & Language</div>
+          <div className="text-xs text-slate-500">Voiceover & Language</div>
           <div className="font-mono text-lg font-semibold text-slate-900 tabular-nums mt-1">
             {voicedCount} / {scenes.length} ·{' '}
             {VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English'}
@@ -133,7 +134,7 @@ export function ExportAndReviewPanel({
           <div className="font-mono text-lg font-semibold text-slate-900 mt-1">
             {ffmpegAvailable ? 'FFmpeg MP4' : 'Browser WebM'}
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">Canvas + Web Audio mix</div>
+          <div className="text-xs text-slate-500 mt-0.5">Multi-Shot Canvas + Web Audio</div>
         </div>
       </div>
 
@@ -142,20 +143,20 @@ export function ExportAndReviewPanel({
         <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Video Composer Output</h2>
+              <h2 className="text-base font-semibold text-slate-900">Cinema Video Composer Output</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {exportProgress?.message || 'Rendered presenter video ready for playback and download.'}
+                {exportProgress?.message || 'Rendered cinema video ready for playback and download.'}
               </p>
             </div>
             {exportedVideo && (
               <a
                 href={exportedVideo.blobUrl}
-                download={`${safeFileSlug || 'framecast-video'}.${exportedVideo.extension}`}
+                download={exportedVideo.fileName || `${safeFileSlug}.${exportExt}`}
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
                 <span>
-                  Download {exportedVideo.extension.toUpperCase()} ({formatBytes(exportedVideo.sizeBytes)})
+                  Download {exportExt.toUpperCase()} ({formatBytes(exportedVideo.sizeBytes)})
                 </span>
               </a>
             )}
@@ -189,7 +190,7 @@ export function ExportAndReviewPanel({
               </div>
               <div className="text-xs text-slate-500">
                 Format: {exportedVideo.mimeType} · Size: {formatBytes(exportedVideo.sizeBytes)} ·{' '}
-                {exportedVideo.usedFfmpeg
+                {exportedVideo.transcodedToMp4
                   ? 'Assembled with server-side FFmpeg (H.264 + AAC)'
                   : 'Captured via WebM MediaRecorder'}
               </div>
@@ -198,15 +199,15 @@ export function ExportAndReviewPanel({
         </section>
       )}
 
-      {/* Quality Review Agent (Gemini Validation) */}
+      {/* Quality Director Review Agent (Gemini Validation) */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div>
             <h2 className="text-base font-semibold text-slate-900">
-              Quality Review Agent — Gemini Validation
+              Quality Director Agent — Gemini Cinema Validation
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Audits lip-sync landmark lock, spoken narration cadence (WPM), and visual composition balance across all scenes.
+              Audits HD footage continuity, documentary voiceover pacing (WPM), and cinematography balance across all scenes.
             </p>
           </div>
           <button
@@ -216,13 +217,13 @@ export function ExportAndReviewPanel({
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isReviewLoading ? 'animate-spin' : ''}`} />
-            <span>{isReviewLoading ? 'Reviewing...' : 'Re-Run Validation'}</span>
+            <span>{isReviewLoading ? 'Reviewing…' : 'Re-Run Validation'}</span>
           </button>
         </div>
 
         {!qualityReview && !isReviewLoading && (
           <p className="text-sm text-slate-500">
-            Click &ldquo;Re-Run Validation&rdquo; to audit lip-sync readiness, speaking pace, and visual balance.
+            Click &ldquo;Re-Run Validation&rdquo; to audit footage continuity, narration pace, and cinematography.
           </p>
         )}
 
@@ -239,7 +240,7 @@ export function ExportAndReviewPanel({
                       : 'text-amber-700 font-semibold'
                   }
                 >
-                  {qualityReview.overallVerdict === 'ready' ? 'Broadcast Ready' : 'Tuning Suggested'}
+                  {qualityReview.overallVerdict === 'ready' ? 'Cinema Ready' : 'Polish Suggested'}
                 </span>
               </div>
             </div>
@@ -272,7 +273,7 @@ export function ExportAndReviewPanel({
             {qualityReview.suggestedScriptPolish && qualityReview.suggestedScriptPolish.length > 0 && (
               <div className="pt-4 border-t border-slate-100 space-y-3">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Suggested Script Improvements
+                  Suggested Narration Improvements
                 </h3>
                 <div className="space-y-3">
                   {qualityReview.suggestedScriptPolish.map((item, idx) => (

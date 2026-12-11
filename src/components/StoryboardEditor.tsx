@@ -1,5 +1,11 @@
-import { Film, Play, RefreshCw, Volume2 } from 'lucide-react';
-import { PresenterFraming, SceneVisualKind, StoryboardScene } from '../types/studio';
+import { Eye, Film, Loader2, RefreshCw, Volume2 } from 'lucide-react';
+import { COLOR_GRADE_OPTIONS, OVERLAY_STYLE_OPTIONS } from '../data/presets';
+import {
+  CameraMotionType,
+  CinemaColorGrade,
+  CinemaOverlayStyle,
+  StoryboardScene,
+} from '../types/studio';
 
 interface StoryboardEditorProps {
   scenes: StoryboardScene[];
@@ -11,15 +17,12 @@ interface StoryboardEditorProps {
   onGoToStudio: () => void;
 }
 
-const VISUAL_KIND_LABELS: { value: SceneVisualKind; label: string }[] = [
-  { value: 'ai-broll-video', label: 'AI B-Roll Video' },
-  { value: 'cinematic-motion', label: 'AI Motion Cinema' },
-  { value: 'slide-bullets', label: 'Executive Slide' },
-  { value: 'data-chart', label: 'Animated Data Chart' },
-  { value: 'architecture-flow', label: 'Architecture Flow' },
-  { value: 'timeline-roadmap', label: 'Timeline Roadmap' },
-  { value: 'comparison-grid', label: 'Comparison Slide' },
-  { value: 'editorial-quote', label: 'Editorial Spotlight' },
+const CAMERA_MOTIONS: { value: CameraMotionType; label: string }[] = [
+  { value: 'dolly-in', label: 'Slow Dolly In' },
+  { value: 'pan-right', label: 'Smooth Pan Right' },
+  { value: 'pan-left', label: 'Smooth Pan Left' },
+  { value: 'crane-up', label: 'Aerial Crane Up' },
+  { value: 'orbit-zoom', label: 'Gentle Drift Zoom' },
 ];
 
 export function StoryboardEditor({
@@ -34,16 +37,16 @@ export function StoryboardEditor({
   if (scenes.length === 0) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-4">
-        <h2 className="text-lg font-semibold text-slate-900">No storyboard scenes generated yet</h2>
+        <h2 className="text-lg font-semibold text-slate-900">No cinema storyboard generated yet</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto">
-          Add source content and a presenter face in the Studio view, then run the agentic pipeline to generate editable scenes, AI B-roll videos, and voice tracks.
+          Run the AI Cinema Agents in the Studio above to generate timed scenes, realistic HD footage shots, and multilingual voiceover tracks.
         </p>
         <button
           type="button"
           onClick={onGoToStudio}
           className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
         >
-          Open Studio Composer
+          Go to Studio
         </button>
       </div>
     );
@@ -54,13 +57,13 @@ export function StoryboardEditor({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-            Storyboard, AI B-Roll & Scene Script Editor
+            Cinema Storyboard & Shot Direction
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Fine-tune narration lines, full-body presenter stage side, and content-matched B-roll video queries. Re-fetch B-roll or re-voice any scene individually.
+            Fine-tune narration, camera motion, color grade, or visual search queries for any scene—then re-scout fresh HD footage or re-voice instantly.
           </p>
         </div>
-        <div className="text-xs font-mono text-slate-600 tabular-nums">
+        <div className="font-mono text-xs text-slate-500 tabular-nums">
           {scenes.length} scenes ·{' '}
           {scenes
             .reduce((acc, s) => acc + (s.actualAudioDurationSec || s.estimatedDurationSec || 6), 0)
@@ -70,171 +73,240 @@ export function StoryboardEditor({
       </div>
 
       <div className="space-y-4">
-        {scenes.map((scene, idx) => {
-          const wordCount = scene.narration.trim().split(/\s+/).filter(Boolean).length;
-          const dur = scene.actualAudioDurationSec || scene.estimatedDurationSec || 6;
-          const isFetchingBRoll = bRollLoadingSceneId === scene.id;
-          const bRollSource = scene.visual.bRollMedia?.sourceLabel || 'AI-Directed Motion Cinema Engine';
+        {scenes.map((scene, index) => {
+          const duration = scene.actualAudioDurationSec || scene.estimatedDurationSec || 6;
+          const bRoll = scene.visual.bRollMedia;
+          const isScouting = bRollLoadingSceneId === scene.id;
+          const thumbUrl = bRoll?.posterUrl || bRoll?.imageUrl;
 
           return (
             <article
               key={scene.id}
               className="bg-white border border-slate-200 rounded-xl p-5 space-y-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono font-semibold text-blue-600 tabular-nums">
-                      Scene 0{scene.sceneNumber}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{dur.toFixed(1)}s</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">{wordCount} words</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{scene.audioDataUrl ? 'Voice synced' : 'Voice pending'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="truncate">{bRollSource}</span>
+              {/* Scene Header Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="font-mono text-xs font-semibold text-blue-700 bg-blue-50 px-2.5 py-1 rounded-md shrink-0">
+                    Scene 0{scene.sceneNumber}
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
+                      {scene.title}
+                    </h3>
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+                      <span className="font-mono">{duration.toFixed(1)}s</span>
+                      <span>·</span>
+                      <span>{bRoll?.sourceLabel || 'HD Cinema Engine'}</span>
+                      {bRoll?.secondaryImageUrl && (
+                        <>
+                          <span>·</span>
+                          <span className="text-emerald-700 font-medium">2-Shot Cutaway Ready</span>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <h2 className="text-base font-semibold text-slate-900 mt-1">{scene.title}</h2>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onPreviewSceneInStudio(index)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Preview</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onRegenerateSceneBRoll(scene.id)}
+                    disabled={isScouting}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    {isScouting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Film className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isScouting ? 'Scouting…' : 'Re-Scout Footage'}</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => onRegenerateSceneVoice(scene.id)}
                     disabled={scene.audioLoading}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${scene.audioLoading ? 'animate-spin' : ''}`} />
-                    <span>{scene.audioLoading ? 'Synthesizing...' : 'Re-Voice Scene'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onPreviewSceneInStudio(idx)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>Preview</span>
+                    {scene.audioLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    <span>{scene.audioLoading ? 'Voicing…' : 'Re-Voice'}</span>
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                {/* Spoken Narration Script */}
-                <div className="lg:col-span-7 space-y-2">
-                  <label className="block text-xs font-medium text-slate-700">
-                    Presenter Spoken Narration
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={scene.narration}
-                    onChange={(e) => onUpdateScene(scene.id, { narration: e.target.value })}
-                    className="w-full p-3 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-blue-600 leading-relaxed"
-                  />
+              {/* Body: Visual Thumbnail + Editable Narration & Cinematography */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left 3 cols: Footage Shot Thumbnails */}
+                <div className="lg:col-span-3 space-y-2">
+                  <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-900 border border-slate-200">
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={scene.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                        HD Cinema Shot
+                      </div>
+                    )}
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/70 text-white rounded">
+                      {bRoll?.mediaKind === 'video' ? 'HD VIDEO' : 'HD PHOTO'}
+                    </span>
+                  </div>
+
+                  {bRoll?.secondaryImageUrl && (
+                    <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                      <img
+                        src={bRoll.secondaryImageUrl}
+                        alt="Cutaway shot"
+                        className="w-14 h-9 object-cover rounded border border-slate-200 shrink-0"
+                      />
+                      <span className="truncate">Cutaway Shot B crossfade</span>
+                    </div>
+                  )}
+
+                  {scene.audioDataUrl && (
+                    <div className="pt-1">
+                      <div className="inline-flex items-center gap-1 text-[11px] text-slate-500 mb-1">
+                        <Volume2 className="w-3 h-3" />
+                        <span>Scene Voiceover</span>
+                      </div>
+                      <audio controls src={scene.audioDataUrl} className="w-full h-8" />
+                    </div>
+                  )}
                   {scene.audioError && (
                     <p className="text-xs text-red-600">{scene.audioError}</p>
                   )}
-                  {scene.audioDataUrl && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <audio controls src={scene.audioDataUrl} className="h-8 w-full max-w-sm" />
-                    </div>
-                  )}
                 </div>
 
-                {/* Framing & AI B-Roll Controls */}
-                <div className="lg:col-span-5 space-y-3">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="block text-xs font-medium text-slate-700">
-                        Presenter Framing
-                      </label>
-                      <select
-                        value={scene.framing}
-                        onChange={(e) =>
-                          onUpdateScene(scene.id, { framing: e.target.value as PresenterFraming })
-                        }
-                        className="w-full px-2.5 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                      >
-                        <option value="full-body-left">VR Spatial · Enter Left</option>
-                        <option value="full-body-right">VR Spatial · Enter Right</option>
-                        <option value="split">Split Stage</option>
-                        <option value="pip">Picture-in-Picture</option>
-                        <option value="full">Full Presenter</option>
-                      </select>
-                    </div>
+                {/* Right 9 cols: Script + Shot Queries + Cinema Controls */}
+                <div className="lg:col-span-9 space-y-4">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-slate-700">Voiceover Narration</span>
+                    <textarea
+                      value={scene.narration}
+                      onChange={(e) => onUpdateScene(scene.id, { narration: e.target.value })}
+                      rows={3}
+                      className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-blue-600 leading-relaxed"
+                    />
+                  </label>
 
-                    <div className="space-y-1">
-                      <label className="block text-xs font-medium text-slate-700">
-                        Content Screen Mode
-                      </label>
-                      <select
-                        value={scene.visual.kind}
-                        onChange={(e) =>
-                          onUpdateScene(scene.id, {
-                            visual: { ...scene.visual, kind: e.target.value as SceneVisualKind },
-                          })
-                        }
-                        className="w-full px-2.5 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                      >
-                        {VISUAL_KIND_LABELS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      AI B-Roll Video Subject Query
-                    </label>
-                    <div className="flex items-center gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">
+                        Primary HD Footage Query (English)
+                      </span>
                       <input
                         type="text"
-                        value={scene.visual.videoSearchQuery || ''}
+                        value={scene.visual.videoSearchQuery}
                         onChange={(e) =>
                           onUpdateScene(scene.id, {
                             visual: { ...scene.visual, videoSearchQuery: e.target.value },
                           })
                         }
-                        placeholder="e.g. solar panels energy, robotics lab"
-                        className="flex-1 min-w-0 px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                       />
-                      <button
-                        type="button"
-                        onClick={() => onRegenerateSceneBRoll(scene.id)}
-                        disabled={isFetchingBRoll}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                      >
-                        <Film className={`w-3.5 h-3.5 ${isFetchingBRoll ? 'animate-spin' : ''}`} />
-                        <span>{isFetchingBRoll ? 'Matching...' : 'Fetch Video'}</span>
-                      </button>
-                    </div>
-                    {scene.visual.bRollMedia?.title && (
-                      <p className="text-[11px] text-slate-500 truncate">
-                        Active clip: {scene.visual.bRollMedia.title}
-                      </p>
-                    )}
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">
+                        Secondary Cutaway Shot Query
+                      </span>
+                      <input
+                        type="text"
+                        value={scene.visual.secondaryShotQuery || ''}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: { ...scene.visual, secondaryShotQuery: e.target.value },
+                          })
+                        }
+                        placeholder="e.g. close up wind turbine sunset"
+                        className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    </label>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-xs font-medium text-slate-700">
-                      Chapter Lower-Third Title
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">Camera Motion</span>
+                      <select
+                        value={scene.visual.cameraMotion}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: {
+                              ...scene.visual,
+                              cameraMotion: e.target.value as CameraMotionType,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                      >
+                        {CAMERA_MOTIONS.map((m) => (
+                          <option key={m.value} value={m.value}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                    <input
-                      type="text"
-                      value={scene.visual.headline}
-                      onChange={(e) =>
-                        onUpdateScene(scene.id, {
-                          visual: { ...scene.visual, headline: e.target.value },
-                        })
-                      }
-                      className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
-                    />
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">Overlay Style</span>
+                      <select
+                        value={scene.visual.overlayStyle}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: {
+                              ...scene.visual,
+                              overlayStyle: e.target.value as CinemaOverlayStyle,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                      >
+                        {OVERLAY_STYLE_OPTIONS.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">Color Grade</span>
+                      <select
+                        value={scene.visual.colorGrade}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: {
+                              ...scene.visual,
+                              colorGrade: e.target.value as CinemaColorGrade,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:border-blue-600"
+                      >
+                        {COLOR_GRADE_OPTIONS.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   </div>
                 </div>
               </div>

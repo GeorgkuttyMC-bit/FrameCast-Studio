@@ -16,15 +16,15 @@ export interface VideoAspectOption {
 export const VIDEO_ASPECT_OPTIONS: VideoAspectOption[] = [
   {
     id: '16:9',
-    label: '16:9 Landscape',
+    label: '16:9 Widescreen Cinema',
     shortLabel: '16:9',
     width: 1280,
     height: 720,
-    platformHint: 'YouTube · Presentations',
+    platformHint: 'YouTube · Documentary · Web',
   },
   {
     id: '9:16',
-    label: '9:16 Vertical',
+    label: '9:16 Vertical Cinema',
     shortLabel: '9:16',
     width: 720,
     height: 1280,
@@ -32,7 +32,7 @@ export const VIDEO_ASPECT_OPTIONS: VideoAspectOption[] = [
   },
   {
     id: '1:1',
-    label: '1:1 Square',
+    label: '1:1 Square Social',
     shortLabel: '1:1',
     width: 1080,
     height: 1080,
@@ -40,7 +40,7 @@ export const VIDEO_ASPECT_OPTIONS: VideoAspectOption[] = [
   },
   {
     id: '4:5',
-    label: '4:5 Portrait',
+    label: '4:5 Editorial Portrait',
     shortLabel: '4:5',
     width: 864,
     height: 1080,
@@ -66,47 +66,20 @@ export function getVideoDimensions(aspectRatio: VideoAspectRatio): { width: numb
   return found ? { width: found.width, height: found.height } : { width: 1280, height: 720 };
 }
 
-export type PresenterFraming =
-  | 'full-body-left'
-  | 'full-body-right'
-  | 'split'
-  | 'pip'
-  | 'full';
+export type CinemaOverlayStyle =
+  | 'clean-cinema'
+  | 'lower-third'
+  | 'metric-callout'
+  | 'title-card';
 
-export type HumanBodyId =
-  | 'exec-male'
-  | 'keynote-male'
-  | 'exec-female'
-  | 'broadcast-female';
-
-export interface HumanBodyPreset {
-  id: HumanBodyId;
-  label: string;
-  outfitNote: string;
-  imageUrl: string;
-  headCenterX: number;
-  headCenterY: number;
-  neckCutY: number;
-  headWidthRatio: number;
-  headHeightRatio: number;
-  feetY: number;
-  hipY: number;
-  shoulderY: number;
-  gestureHandX: number;
-  gestureHandY: number;
-}
+export type CinemaColorGrade =
+  | 'cinematic-teal'
+  | 'warm-documentary'
+  | 'editorial-clean'
+  | 'natural-emerald'
+  | 'nocturne-gold';
 
 export type VoicePersona = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
-
-export type SceneVisualKind =
-  | 'ai-broll-video'
-  | 'cinematic-motion'
-  | 'slide-bullets'
-  | 'data-chart'
-  | 'architecture-flow'
-  | 'timeline-roadmap'
-  | 'comparison-grid'
-  | 'editorial-quote';
 
 export type BRollTheme =
   | 'tech-network'
@@ -127,9 +100,8 @@ export type AgentStageId =
   | 'content-extract'
   | 'content-analysis'
   | 'storyboard'
-  | 'presenter-landmarks'
-  | 'voice-tts'
   | 'visual-assets'
+  | 'voice-tts'
   | 'video-composer'
   | 'quality-review';
 
@@ -145,43 +117,11 @@ export interface AgentStageState {
   durationMs?: number;
 }
 
-export interface FaceLandmarks {
-  faceDetected: boolean;
-  confidence: number;
-  faceBox: { x: number; y: number; width: number; height: number };
-  leftEye: { x: number; y: number; width: number; height: number };
-  rightEye: { x: number; y: number; width: number; height: number };
-  leftEyebrow: { x: number; y: number; width: number };
-  rightEyebrow: { x: number; y: number; width: number };
-  mouthCenter: { x: number; y: number };
-  mouthWidth: number;
-  mouthHeight: number;
-  upperLipY: number;
-  lowerLipY: number;
-  chinY: number;
-  skinToneHex: string;
-  lipToneHex: string;
-  shadowToneHex: string;
-  backgroundToneHex: string;
-  presenterStyleNote: string;
-  suggestedBodyId?: HumanBodyId;
-}
-
-export interface ChartDatum {
-  label: string;
-  value: number;
-  unit?: string;
-}
-
-export interface FlowNodeSpec {
-  title: string;
-  subtitle: string;
-}
-
 export interface BRollMediaAsset {
   mediaKind: 'video' | 'animated-image' | 'procedural';
   videoUrl?: string;
   imageUrl?: string;
+  secondaryImageUrl?: string;
   posterUrl?: string;
   title: string;
   sourceLabel: string;
@@ -190,24 +130,20 @@ export interface BRollMediaAsset {
 }
 
 export interface SceneVisualAsset {
-  kind: SceneVisualKind;
+  overlayStyle: CinemaOverlayStyle;
+  colorGrade: CinemaColorGrade;
   kicker: string;
   headline: string;
   subheadline: string;
   accentHex: string;
-  backgroundMood: 'midnight' | 'slate' | 'cobalt' | 'emerald' | 'warm-graphite';
-  bullets: string[];
   metrics: { label: string; value: string }[];
-  chartData: ChartDatum[];
-  flowNodes: FlowNodeSpec[];
-  bRollMotion: 'pan-zoom' | 'parallax-grid' | 'pulse-flow' | 'rise-bars';
   captionHighlight: string;
-  // AI B-Roll Video Direction fields
-  videoSearchQuery?: string;
-  fallbackVideoQuery?: string;
-  shotPrompt?: string;
-  cameraMotion?: CameraMotionType;
-  bRollTheme?: BRollTheme;
+  videoSearchQuery: string;
+  secondaryShotQuery?: string;
+  fallbackVideoQuery: string;
+  shotPrompt: string;
+  cameraMotion: CameraMotionType;
+  bRollTheme: BRollTheme;
   bRollMedia?: BRollMediaAsset;
 }
 
@@ -217,7 +153,6 @@ export interface StoryboardScene {
   title: string;
   narration: string;
   emotion: 'confident' | 'enthusiastic' | 'thoughtful' | 'urgent' | 'warm';
-  framing: PresenterFraming;
   estimatedDurationSec: number;
   actualAudioDurationSec?: number;
   audioDataUrl?: string;
@@ -237,7 +172,7 @@ export interface ContentAnalysisResult {
 }
 
 export interface QualityCheckItem {
-  id: 'lip-sync' | 'narration' | 'visual-quality';
+  id: 'footage-continuity' | 'narration' | 'cinematography';
   title: string;
   status: 'passed' | 'attention';
   metricLabel: string;
@@ -256,16 +191,6 @@ export interface QualityReviewResult {
     revisedNarration: string;
     reason: string;
   }[];
-}
-
-export interface PresenterPreset {
-  id: string;
-  name: string;
-  role: string;
-  recommendedVoice: VoicePersona;
-  voiceStyle: string;
-  imageUrl: string;
-  defaultBodyId: HumanBodyId;
 }
 
 export interface SavedProjectSummary {
