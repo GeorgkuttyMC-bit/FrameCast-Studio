@@ -73,7 +73,6 @@ export function ExportAndReviewPanel({
   );
   const voicedCount = scenes.filter((s) => Boolean(s.audioDataUrl)).length;
   const isExporting = Boolean(exportProgress && exportProgress.phase !== 'done');
-  const exportExt = exportedVideo?.transcodedToMp4 ? 'mp4' : 'webm';
   const safeFileSlug = (projectTitle || 'framecast-cinema')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -130,11 +129,13 @@ export function ExportAndReviewPanel({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Encoder Pipeline</div>
+          <div className="text-xs text-slate-500">Download Format</div>
           <div className="font-mono text-lg font-semibold text-slate-900 mt-1">
-            {ffmpegAvailable ? 'FFmpeg MP4' : 'Browser WebM'}
+            MP4 (H.264)
           </div>
-          <div className="text-xs text-slate-500 mt-0.5">Multi-Shot Canvas + Web Audio</div>
+          <div className="text-xs text-slate-500 mt-0.5">
+            {ffmpegAvailable ? 'Browser WebCodecs + FFmpeg MP4' : 'Built-in Browser H.264 MP4'}
+          </div>
         </div>
       </div>
 
@@ -145,18 +146,18 @@ export function ExportAndReviewPanel({
             <div>
               <h2 className="text-base font-semibold text-slate-900">Cinema Video Composer Output</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {exportProgress?.message || 'Rendered cinema video ready for playback and download.'}
+                {exportProgress?.message || 'Rendered MP4 cinema video ready for playback and download.'}
               </p>
             </div>
             {exportedVideo && (
               <a
                 href={exportedVideo.blobUrl}
-                download={exportedVideo.fileName || `${safeFileSlug}.${exportExt}`}
+                download={exportedVideo.fileName || `${safeFileSlug}.mp4`}
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
                 <span>
-                  Download {exportExt.toUpperCase()} ({formatBytes(exportedVideo.sizeBytes)})
+                  Download MP4 ({formatBytes(exportedVideo.sizeBytes)})
                 </span>
               </a>
             )}
@@ -189,10 +190,8 @@ export function ExportAndReviewPanel({
                 />
               </div>
               <div className="text-xs text-slate-500">
-                Format: {exportedVideo.mimeType} · Size: {formatBytes(exportedVideo.sizeBytes)} ·{' '}
-                {exportedVideo.transcodedToMp4
-                  ? 'Assembled with server-side FFmpeg (H.264 + AAC)'
-                  : 'Captured via WebM MediaRecorder'}
+                Format: {exportedVideo.mimeType} (.mp4) · Size: {formatBytes(exportedVideo.sizeBytes)} ·{' '}
+                {exportedVideo.encoderLabel}
               </div>
             </div>
           )}

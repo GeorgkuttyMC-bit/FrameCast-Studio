@@ -1382,7 +1382,7 @@ Also suggest up to 2 concise script polish improvements if any scene narration f
 
         const mp4Buffer = await fs.promises.readFile(outputPath);
         res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('Content-Disposition', 'attachment; filename="framecast-presenter-video.mp4"');
+        res.setHeader('Content-Disposition', 'attachment; filename="framecast-cinema-video.mp4"');
         res.send(mp4Buffer);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'FFmpeg MP4 assembly failed.';

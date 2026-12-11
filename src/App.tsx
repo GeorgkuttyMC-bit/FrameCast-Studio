@@ -721,8 +721,7 @@ export default function App() {
               </p>
             </div>
             <div className="text-xs text-slate-500">
-              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Wikimedia & NASA HD ·{' '}
-              {ffmpegAvailable ? 'FFmpeg H.264 MP4' : 'HD Browser Video'}
+              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Wikimedia & NASA HD · H.264 MP4 Export
             </div>
           </div>
 

@@ -240,7 +240,7 @@ export function PipelineBoard({
             Free-Tier AI Models & Public HD Cinema Media Stack
           </h3>
           <span className="text-xs text-slate-500">
-            {ffmpegAvailable ? 'FFmpeg H.264 Enabled' : 'Browser HD WebM Fallback'}
+            {ffmpegAvailable ? 'H.264 MP4 (WebCodecs + FFmpeg)' : 'Built-in H.264 MP4 Export'}
           </span>
         </div>
         <div className="divide-y divide-slate-100">
