@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { FileText, Globe, Play, Upload, Volume2 } from 'lucide-react';
+import { Film, FileText, Globe, Layers, Play, Upload, Volume2 } from 'lucide-react';
 import {
   COLOR_GRADE_OPTIONS,
   OVERLAY_STYLE_OPTIONS,
@@ -13,6 +13,7 @@ import {
   VIDEO_LANGUAGE_OPTIONS,
   VideoAspectRatio,
   VideoLanguage,
+  VideoOutputStyle,
   VoicePersona,
 } from '../types/studio';
 
@@ -25,6 +26,8 @@ interface StudioComposerPanelProps {
   onDefaultColorGradeChange: (grade: CinemaColorGrade) => void;
   defaultOverlayStyle: CinemaOverlayStyle;
   onDefaultOverlayStyleChange: (style: CinemaOverlayStyle) => void;
+  videoStyle: VideoOutputStyle;
+  onVideoStyleChange: (style: VideoOutputStyle) => void;
   aspectRatio: VideoAspectRatio;
   onAspectRatioChange: (ratio: VideoAspectRatio) => void;
   language: VideoLanguage;
@@ -58,6 +61,8 @@ export function StudioComposerPanel({
   onDefaultColorGradeChange,
   defaultOverlayStyle,
   onDefaultOverlayStyleChange,
+  videoStyle,
+  onVideoStyleChange,
   aspectRatio,
   onAspectRatioChange,
   language,
@@ -115,8 +120,61 @@ export function StudioComposerPanel({
               1. Cinema Format, Look & Voiceover
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Configure frame aspect ratio, language, film color grade, and documentary voiceover.
+              Choose realistic HD cinema or free-tier AI animation, plus aspect ratio, language, and voiceover.
             </p>
+          </div>
+        </div>
+
+        {/* Output Video Style Selector */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-medium text-slate-700">Output Video Style</label>
+            <span className="text-[11px] text-slate-500">100% Free-Tier AI</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onVideoStyleChange('realistic')}
+              className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-left transition-colors ${
+                videoStyle === 'realistic'
+                  ? 'border-blue-600 bg-blue-50/70 text-blue-900 ring-1 ring-blue-600/20'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <Film
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  videoStyle === 'realistic' ? 'text-blue-600' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">Realistic HD Cinema</div>
+                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                  3-shot AI-curated HD videos & photography
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onVideoStyleChange('animated')}
+              className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-left transition-colors ${
+                videoStyle === 'animated'
+                  ? 'border-blue-600 bg-blue-50/70 text-blue-900 ring-1 ring-blue-600/20'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <Layers
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  videoStyle === 'animated' ? 'text-blue-600' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">AI Animated Video</div>
+                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                  Free Gemini 3-layer 2.5D motion scenes
+                </div>
+              </div>
+            </button>
           </div>
         </div>
 
@@ -430,8 +488,12 @@ export function StudioComposerPanel({
           <Play className="w-4 h-4 fill-current" />
           <span>
             {isPipelineRunning
-              ? 'Running 7-Stage Cinema Agents…'
-              : 'Generate Realistic AI Video'}
+              ? videoStyle === 'animated'
+                ? 'Running 7-Stage AI Animation Agents…'
+                : 'Running 7-Stage Cinema Agents…'
+              : videoStyle === 'animated'
+                ? 'Generate AI Animated Video'
+                : 'Generate Realistic AI Video'}
           </span>
         </button>
       </section>

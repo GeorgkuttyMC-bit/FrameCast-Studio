@@ -1,9 +1,12 @@
 import {
+  AnimatedAccentType,
+  AnimatedMotionStyle,
   BRollTheme,
   CameraMotionType,
   CinemaColorGrade,
   CinemaOverlayStyle,
   StoryboardScene,
+  VideoOutputStyle,
 } from '../types/studio';
 
 export interface RenderFrameParams {
@@ -16,10 +19,14 @@ export interface RenderFrameParams {
   sceneElapsedSec: number;
   sceneDurationSec: number;
   showSubtitles: boolean;
+  videoStyle?: VideoOutputStyle;
   bRollVideo?: HTMLVideoElement | null;
   bRollImage?: HTMLImageElement | null;
   secondaryImage?: HTMLImageElement | null;
   tertiaryImage?: HTMLImageElement | null;
+  animBgImage?: HTMLImageElement | null;
+  animMidImage?: HTMLImageElement | null;
+  animFgImage?: HTMLImageElement | null;
 }
 
 const FONT_STACK =
@@ -602,10 +609,282 @@ function drawSubtitles(
   ctx.restore();
 }
 
+function drawAnimatedLayer(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  scale: number,
+  offsetX: number,
+  offsetY: number,
+  rotateRad = 0,
+  alpha = 1
+) {
+  if (!img.complete || img.naturalWidth <= 0 || alpha <= 0.001) return;
+  const targetAspect = width / height;
+  const srcAspect = img.naturalWidth / img.naturalHeight;
+
+  let drawW = width;
+  let drawH = height;
+  if (srcAspect > targetAspect) {
+    drawH = height * scale;
+    drawW = drawH * srcAspect;
+  } else {
+    drawW = width * scale;
+    drawH = drawW / srcAspect;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.translate(width / 2 + offsetX, height / 2 + offsetY);
+  if (Math.abs(rotateRad) > 0.0001) {
+    ctx.rotate(rotateRad);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+function drawAnimatedAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  accentType: AnimatedAccentType,
+  accentHex: string,
+  highlightHex: string,
+  timeSec: number,
+  layer: 'mid' | 'front'
+) {
+  ctx.save();
+  const minDim = Math.min(width, height);
+
+  if (layer === 'mid') {
+    if (accentType === 'sunbeams') {
+      const originX = width * 0.78;
+      const originY = height * 0.14;
+      for (let i = 0; i < 5; i++) {
+        const angle = 2.05 + i * 0.19 + Math.sin(timeSec * 0.55 + i) * 0.04;
+        const len = Math.max(width, height) * 1.2;
+        const spread = 0.065;
+        const grad = ctx.createLinearGradient(
+          originX,
+          originY,
+          originX + Math.cos(angle) * len,
+          originY + Math.sin(angle) * len
+        );
+        grad.addColorStop(0, `${highlightHex}30`);
+        grad.addColorStop(0.55, `${highlightHex}10`);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(originX, originY);
+        ctx.lineTo(originX + Math.cos(angle - spread) * len, originY + Math.sin(angle - spread) * len);
+        ctx.lineTo(originX + Math.cos(angle + spread) * len, originY + Math.sin(angle + spread) * len);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (accentType === 'starfield') {
+      for (let i = 0; i < 42; i++) {
+        const sx = ((i * 197.3 + timeSec * (6 + (i % 4) * 4)) % (width + 40)) - 20;
+        const sy = ((i * 113.7 + Math.sin(i * 3.1) * 80) % (height * 0.85) + height * 0.85) % (height * 0.85);
+        const twinkle = 0.35 + 0.65 * Math.abs(Math.sin(timeSec * (1.4 + (i % 5) * 0.4) + i));
+        const r = 1.2 + (i % 3) * 0.9;
+        ctx.globalAlpha = twinkle * 0.78;
+        ctx.fillStyle = i % 5 === 0 ? highlightHex : '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (accentType === 'pulse-rings') {
+      const cx = width * 0.5;
+      const cy = height * 0.46;
+      for (let i = 0; i < 4; i++) {
+        const phase = (timeSec * 0.32 + i * 0.25) % 1;
+        const radius = minDim * (0.1 + phase * 0.48);
+        ctx.globalAlpha = (1 - phase) * 0.28;
+        ctx.strokeStyle = i % 2 === 0 ? accentHex : highlightHex;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (accentType === 'wind-flow') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 6; i++) {
+        const yBase = height * (0.18 + i * 0.12);
+        const shift = ((timeSec * (90 + i * 18) + i * 240) % (width + 460)) - 230;
+        ctx.lineWidth = 2 + (i % 2);
+        ctx.globalAlpha = 0.16 + (i % 3) * 0.06;
+        ctx.beginPath();
+        ctx.moveTo(shift - 120, yBase);
+        ctx.bezierCurveTo(
+          shift - 40,
+          yBase - 18 * Math.sin(timeSec * 1.4 + i),
+          shift + 40,
+          yBase + 18 * Math.cos(timeSec * 1.2 + i),
+          shift + 140,
+          yBase
+        );
+        ctx.stroke();
+      }
+    } else if (accentType === 'water-ripples') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 10; i++) {
+        const y = height * (0.64 + i * 0.032);
+        const wSpan = width * (0.14 + (i % 4) * 0.05);
+        const x =
+          ((i * 211 + timeSec * (28 + (i % 3) * 14)) % (width + wSpan)) - wSpan * 0.5;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.14 + 0.12 * Math.sin(timeSec * 2 + i);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + wSpan, y);
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Foreground subtle drifting particles / leaves / bokeh sparks
+    const count = accentType === 'leaf-drift' ? 14 : 20;
+    for (let i = 0; i < count; i++) {
+      const speedX = accentType === 'leaf-drift' ? 32 + (i % 4) * 12 : 12 + (i % 3) * 8;
+      const speedY = accentType === 'leaf-drift' ? 24 + (i % 3) * 10 : -(14 + (i % 4) * 7);
+      const px = (((i * 173.1 + timeSec * speedX) % (width + 60)) + (width + 60)) % (width + 60) - 30;
+      const py = (((i * 97.7 + timeSec * speedY) % (height + 60)) + (height + 60)) % (height + 60) - 30;
+      const pulse = 0.3 + 0.5 * Math.abs(Math.sin(timeSec * 1.6 + i * 1.3));
+      ctx.globalAlpha = pulse * (accentType === 'leaf-drift' ? 0.55 : 0.42);
+      ctx.fillStyle = i % 2 === 0 ? highlightHex : accentHex;
+
+      if (accentType === 'leaf-drift') {
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(timeSec * 1.1 + i);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 7, 3.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2 + (i % 4) * 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+function renderAnimatedSceneLayers(params: {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  scene: StoryboardScene;
+  elapsedSec: number;
+  progress: number;
+  animBgImage?: HTMLImageElement | null;
+  animMidImage?: HTMLImageElement | null;
+  animFgImage?: HTMLImageElement | null;
+}) {
+  const { ctx, width, height, scene, elapsedSec, progress, animBgImage, animMidImage, animFgImage } =
+    params;
+  const anim = scene.visual.animatedMedia;
+  const palette = anim?.palette || {
+    bgTop: '#0f172a',
+    bgBottom: '#1e3a5f',
+    accent: scene.visual.accentHex || '#38bdf8',
+    highlight: '#fbbf24',
+  };
+  const motionStyle: AnimatedMotionStyle = anim?.motionStyle || 'parallax-glide';
+  const accentType: AnimatedAccentType = anim?.animatedAccents || 'floating-sparks';
+
+  // 1. Base gradient backdrop
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+  bgGrad.addColorStop(0, palette.bgTop);
+  bgGrad.addColorStop(1, palette.bgBottom);
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  const smoothP = easeInOutCubic(progress);
+  const intro = easeInOutCubic(clamp(elapsedSec / 0.72, 0, 1));
+
+  // 2. Background vector layer (slow deep parallax)
+  if (animBgImage && animBgImage.complete && animBgImage.naturalWidth > 0) {
+    const bgScale = 1.05 + 0.055 * smoothP;
+    const bgShiftX = (smoothP - 0.5) * width * -0.028;
+    const bgShiftY = (smoothP - 0.5) * height * -0.014;
+    drawAnimatedLayer(ctx, animBgImage, width, height, bgScale, bgShiftX, bgShiftY, 0, 1);
+  } else if (anim?.loading) {
+    drawAtmosphericBackdrop(ctx, width, height, scene.visual.bRollTheme || 'studio-abstract', elapsedSec, true);
+  }
+
+  // 3. Mid-layer procedural 60fps atmospheric animation (sunbeams, starfield, water ripples, wind, rings)
+  drawAnimatedAtmosphere(
+    ctx,
+    width,
+    height,
+    accentType,
+    palette.accent,
+    palette.highlight,
+    elapsedSec,
+    'mid'
+  );
+
+  // 4. Midground Hero Subject layer (spring entrance + organic living motion)
+  if (animMidImage && animMidImage.complete && animMidImage.naturalWidth > 0) {
+    let midScale = 0.94 + 0.06 * intro + 0.045 * smoothP;
+    let midX = (smoothP - 0.5) * width * 0.022;
+    let midY = (1 - intro) * 26;
+    let midRot = 0;
+
+    if (motionStyle === 'hero-float') {
+      midY += Math.sin(elapsedSec * 1.8) * height * 0.016;
+      midX += Math.cos(elapsedSec * 1.1) * width * 0.008;
+    } else if (motionStyle === 'wave-drift') {
+      midX += Math.sin(elapsedSec * 0.9) * width * 0.024;
+      midY += Math.sin(elapsedSec * 2.1) * height * 0.011;
+      midRot = Math.sin(elapsedSec * 1.3) * 0.016;
+    } else if (motionStyle === 'zoom-reveal') {
+      midScale = 0.92 + 0.08 * intro + 0.095 * smoothP;
+      midX = 0;
+    } else if (motionStyle === 'orbital-spin') {
+      midX += Math.cos(elapsedSec * 0.8) * width * 0.016;
+      midY += Math.sin(elapsedSec * 0.8) * height * 0.014;
+      midRot = Math.sin(elapsedSec * 0.55) * 0.024;
+    } else {
+      // parallax-glide
+      midY += Math.sin(elapsedSec * 1.2) * height * 0.008;
+    }
+
+    drawAnimatedLayer(ctx, animMidImage, width, height, midScale, midX, midY, midRot, intro);
+  }
+
+  // 5. Foreground framing layer (faster depth parallax)
+  if (animFgImage && animFgImage.complete && animFgImage.naturalWidth > 0) {
+    const fgScale = 1.07 + 0.04 * smoothP;
+    const fgX = (smoothP - 0.5) * width * 0.055;
+    const fgY = Math.sin(elapsedSec * 1.1) * height * 0.009;
+    drawAnimatedLayer(ctx, animFgImage, width, height, fgScale, fgX, fgY, 0, 0.95);
+  }
+
+  // 6. Foreground drifting sparks / leaves
+  drawAnimatedAtmosphere(
+    ctx,
+    width,
+    height,
+    accentType,
+    palette.accent,
+    palette.highlight,
+    elapsedSec,
+    'front'
+  );
+}
+
 /**
- * Pure full-screen realistic cinema video renderer.
- * Composites real HD video / multi-shot 1600px photography with smooth crossfades,
- * stabilized camera motion, filmic color grading, subtle editorial overlays, and captions.
+ * Full-screen studio frame renderer supporting both:
+ *  - 'realistic': AI-curated 3-shot HD video & real-world photography montage
+ *  - 'animated': Free-tier Gemini 3-layer 2.5D illustrated vector animation + 60fps effects
  */
 export function renderStudioFrame(params: RenderFrameParams): void {
   const {
@@ -617,10 +896,14 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     sceneElapsedSec,
     sceneDurationSec,
     showSubtitles,
+    videoStyle = 'realistic',
     bRollVideo,
     bRollImage,
     secondaryImage,
     tertiaryImage,
+    animBgImage,
+    animMidImage,
+    animFgImage,
   } = params;
 
   const safeDur = Math.max(2, sceneDurationSec || scene.estimatedDurationSec || 7);
@@ -628,173 +911,187 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   const motion: CameraMotionType = scene.visual.cameraMotion || 'dolly-in';
   const grade: CinemaColorGrade = scene.visual.colorGrade || 'cinematic-teal';
 
-  const hasLiveVideo =
-    Boolean(bRollVideo) &&
-    (bRollVideo?.readyState ?? 0) >= 2 &&
-    (bRollVideo?.videoWidth ?? 0) > 0 &&
-    (bRollVideo?.videoHeight ?? 0) > 0;
-
-  const hasPrimaryImage =
-    Boolean(bRollImage) &&
-    Boolean(bRollImage?.complete) &&
-    (bRollImage?.naturalWidth ?? 0) > 0 &&
-    (bRollImage?.naturalHeight ?? 0) > 0;
-
-  const hasSecondaryImage =
-    Boolean(secondaryImage) &&
-    Boolean(secondaryImage?.complete) &&
-    (secondaryImage?.naturalWidth ?? 0) > 0 &&
-    (secondaryImage?.naturalHeight ?? 0) > 0;
-
-  const hasTertiaryImage =
-    Boolean(tertiaryImage) &&
-    Boolean(tertiaryImage?.complete) &&
-    (tertiaryImage?.naturalWidth ?? 0) > 0 &&
-    (tertiaryImage?.naturalHeight ?? 0) > 0;
-
-  // 1. Base backdrop (only visible briefly while media is loading)
-  if (!hasLiveVideo && !hasPrimaryImage) {
-    drawAtmosphericBackdrop(
+  if (videoStyle === 'animated') {
+    renderAnimatedSceneLayers({
       ctx,
       width,
       height,
-      scene.visual.bRollTheme || 'studio-abstract',
-      sceneElapsedSec,
-      Boolean(scene.visual.bRollMedia?.loading)
-    );
+      scene,
+      elapsedSec: sceneElapsedSec,
+      progress,
+      animBgImage,
+      animMidImage,
+      animFgImage,
+    });
   } else {
-    ctx.fillStyle = '#070b12';
-    ctx.fillRect(0, 0, width, height);
-  }
+    const hasLiveVideo =
+      Boolean(bRollVideo) &&
+      (bRollVideo?.readyState ?? 0) >= 2 &&
+      (bRollVideo?.videoWidth ?? 0) > 0 &&
+      (bRollVideo?.videoHeight ?? 0) > 0;
 
-  // 2. Multi-Shot Realistic Documentary Montage (3-shot sequence -> 2-shot cut -> single shot)
-  const useThreeShotSequence = hasSecondaryImage && hasTertiaryImage && safeDur >= 5.5;
-  const useTwoShotCut = !useThreeShotSequence && hasSecondaryImage && safeDur >= 3.8;
+    const hasPrimaryImage =
+      Boolean(bRollImage) &&
+      Boolean(bRollImage?.complete) &&
+      (bRollImage?.naturalWidth ?? 0) > 0 &&
+      (bRollImage?.naturalHeight ?? 0) > 0;
 
-  if (useThreeShotSequence && secondaryImage && tertiaryImage) {
-    // Shot A (0 -> 0.36) -> crossfade -> Shot B (0.36 -> 0.69) -> crossfade -> Shot C (0.69 -> 1.0)
-    const cut1 = 0.34;
-    const cut2 = 0.67;
-    const blendSpan = 0.10;
+    const hasSecondaryImage =
+      Boolean(secondaryImage) &&
+      Boolean(secondaryImage?.complete) &&
+      (secondaryImage?.naturalWidth ?? 0) > 0 &&
+      (secondaryImage?.naturalHeight ?? 0) > 0;
 
-    const alphaB = easeInOutCubic(clamp((progress - cut1) / blendSpan, 0, 1));
-    const alphaC = easeInOutCubic(clamp((progress - cut2) / blendSpan, 0, 1));
+    const hasTertiaryImage =
+      Boolean(tertiaryImage) &&
+      Boolean(tertiaryImage?.complete) &&
+      (tertiaryImage?.naturalWidth ?? 0) > 0 &&
+      (tertiaryImage?.naturalHeight ?? 0) > 0;
 
-    if (alphaB < 0.999) {
-      if (hasLiveVideo && bRollVideo) {
+    // 1. Base backdrop (only visible briefly while media is loading)
+    if (!hasLiveVideo && !hasPrimaryImage) {
+      drawAtmosphericBackdrop(
+        ctx,
+        width,
+        height,
+        scene.visual.bRollTheme || 'studio-abstract',
+        sceneElapsedSec,
+        Boolean(scene.visual.bRollMedia?.loading)
+      );
+    } else {
+      ctx.fillStyle = '#070b12';
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 2. Multi-Shot Realistic Documentary Montage (3-shot sequence -> 2-shot cut -> single shot)
+    const useThreeShotSequence = hasSecondaryImage && hasTertiaryImage && safeDur >= 5.5;
+    const useTwoShotCut = !useThreeShotSequence && hasSecondaryImage && safeDur >= 3.8;
+
+    if (useThreeShotSequence && secondaryImage && tertiaryImage) {
+      // Shot A (0 -> 0.36) -> crossfade -> Shot B (0.36 -> 0.69) -> crossfade -> Shot C (0.69 -> 1.0)
+      const cut1 = 0.34;
+      const cut2 = 0.67;
+      const blendSpan = 0.1;
+
+      const alphaB = easeInOutCubic(clamp((progress - cut1) / blendSpan, 0, 1));
+      const alphaC = easeInOutCubic(clamp((progress - cut2) / blendSpan, 0, 1));
+
+      if (alphaB < 0.999) {
+        if (hasLiveVideo && bRollVideo) {
+          drawCoverWithCameraMotion(
+            ctx,
+            bRollVideo,
+            bRollVideo.videoWidth,
+            bRollVideo.videoHeight,
+            width,
+            height,
+            progress,
+            motion,
+            true,
+            1
+          );
+        } else if (hasPrimaryImage && bRollImage) {
+          drawCoverWithCameraMotion(
+            ctx,
+            bRollImage,
+            bRollImage.naturalWidth,
+            bRollImage.naturalHeight,
+            width,
+            height,
+            clamp(progress / (cut1 + blendSpan), 0, 1),
+            motion,
+            false,
+            1
+          );
+        }
+      }
+
+      if (alphaB > 0.001 && alphaC < 0.999) {
+        const shotBProgress = clamp((progress - cut1) / (cut2 + blendSpan - cut1), 0, 1);
         drawCoverWithCameraMotion(
           ctx,
-          bRollVideo,
-          bRollVideo.videoWidth,
-          bRollVideo.videoHeight,
+          secondaryImage,
+          secondaryImage.naturalWidth,
+          secondaryImage.naturalHeight,
           width,
           height,
-          progress,
-          motion,
-          true,
-          1
-        );
-      } else if (hasPrimaryImage && bRollImage) {
-        drawCoverWithCameraMotion(
-          ctx,
-          bRollImage,
-          bRollImage.naturalWidth,
-          bRollImage.naturalHeight,
-          width,
-          height,
-          clamp(progress / (cut1 + blendSpan), 0, 1),
-          motion,
+          shotBProgress,
+          getComplementaryMotion(motion),
           false,
-          1
+          alphaB
+        );
+      }
+
+      if (alphaC > 0.001) {
+        const shotCProgress = clamp((progress - cut2) / (1 - cut2), 0, 1);
+        drawCoverWithCameraMotion(
+          ctx,
+          tertiaryImage,
+          tertiaryImage.naturalWidth,
+          tertiaryImage.naturalHeight,
+          width,
+          height,
+          shotCProgress,
+          getTertiaryMotion(motion),
+          false,
+          alphaC
+        );
+      }
+    } else {
+      const cutStart = 0.5;
+      const cutBlend = useTwoShotCut ? clamp((progress - cutStart) / 0.14, 0, 1) : 0;
+      const shotBAlpha = easeInOutCubic(cutBlend);
+
+      if (shotBAlpha < 0.999) {
+        if (hasLiveVideo && bRollVideo) {
+          drawCoverWithCameraMotion(
+            ctx,
+            bRollVideo,
+            bRollVideo.videoWidth,
+            bRollVideo.videoHeight,
+            width,
+            height,
+            progress,
+            motion,
+            true,
+            1
+          );
+        } else if (hasPrimaryImage && bRollImage) {
+          drawCoverWithCameraMotion(
+            ctx,
+            bRollImage,
+            bRollImage.naturalWidth,
+            bRollImage.naturalHeight,
+            width,
+            height,
+            useTwoShotCut ? clamp(progress / 0.68, 0, 1) : progress,
+            motion,
+            false,
+            1
+          );
+        }
+      }
+
+      if (useTwoShotCut && secondaryImage && shotBAlpha > 0.001) {
+        const shotBProgress = clamp((progress - cutStart) / (1 - cutStart), 0, 1);
+        drawCoverWithCameraMotion(
+          ctx,
+          secondaryImage,
+          secondaryImage.naturalWidth,
+          secondaryImage.naturalHeight,
+          width,
+          height,
+          shotBProgress,
+          getComplementaryMotion(motion),
+          false,
+          shotBAlpha
         );
       }
     }
 
-    if (alphaB > 0.001 && alphaC < 0.999) {
-      const shotBProgress = clamp((progress - cut1) / (cut2 + blendSpan - cut1), 0, 1);
-      drawCoverWithCameraMotion(
-        ctx,
-        secondaryImage,
-        secondaryImage.naturalWidth,
-        secondaryImage.naturalHeight,
-        width,
-        height,
-        shotBProgress,
-        getComplementaryMotion(motion),
-        false,
-        alphaB
-      );
-    }
-
-    if (alphaC > 0.001) {
-      const shotCProgress = clamp((progress - cut2) / (1 - cut2), 0, 1);
-      drawCoverWithCameraMotion(
-        ctx,
-        tertiaryImage,
-        tertiaryImage.naturalWidth,
-        tertiaryImage.naturalHeight,
-        width,
-        height,
-        shotCProgress,
-        getTertiaryMotion(motion),
-        false,
-        alphaC
-      );
-    }
-  } else {
-    const cutStart = 0.5;
-    const cutBlend = useTwoShotCut ? clamp((progress - cutStart) / 0.14, 0, 1) : 0;
-    const shotBAlpha = easeInOutCubic(cutBlend);
-
-    if (shotBAlpha < 0.999) {
-      if (hasLiveVideo && bRollVideo) {
-        drawCoverWithCameraMotion(
-          ctx,
-          bRollVideo,
-          bRollVideo.videoWidth,
-          bRollVideo.videoHeight,
-          width,
-          height,
-          progress,
-          motion,
-          true,
-          1
-        );
-      } else if (hasPrimaryImage && bRollImage) {
-        drawCoverWithCameraMotion(
-          ctx,
-          bRollImage,
-          bRollImage.naturalWidth,
-          bRollImage.naturalHeight,
-          width,
-          height,
-          useTwoShotCut ? clamp(progress / 0.68, 0, 1) : progress,
-          motion,
-          false,
-          1
-        );
-      }
-    }
-
-    if (useTwoShotCut && secondaryImage && shotBAlpha > 0.001) {
-      const shotBProgress = clamp((progress - cutStart) / (1 - cutStart), 0, 1);
-      drawCoverWithCameraMotion(
-        ctx,
-        secondaryImage,
-        secondaryImage.naturalWidth,
-        secondaryImage.naturalHeight,
-        width,
-        height,
-        shotBProgress,
-        getComplementaryMotion(motion),
-        false,
-        shotBAlpha
-      );
-    }
+    // 4. Unified Filmic Color Grade & Subtle Optical Vignette (realistic footage mode)
+    applyFilmicColorGrade(ctx, width, height, grade);
   }
-
-  // 4. Unified Filmic Color Grade & Subtle Optical Vignette
-  applyFilmicColorGrade(ctx, width, height, grade);
 
   // 5. Minimal Editorial Overlay (Lower-Third / Metric Callout / Opening Title / Clean Cinema)
   drawCinemaOverlay(

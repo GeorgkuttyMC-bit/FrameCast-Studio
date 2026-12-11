@@ -15,6 +15,7 @@ import {
 import {
   AgentStageId,
   AgentStageState,
+  AnimatedSceneAsset,
   BRollMediaAsset,
   CinemaColorGrade,
   CinemaOverlayStyle,
@@ -25,6 +26,7 @@ import {
   StoryboardScene,
   VideoAspectRatio,
   VideoLanguage,
+  VideoOutputStyle,
   VoicePersona,
   WorkspaceTab,
 } from './types/studio';
@@ -128,6 +130,7 @@ export default function App() {
   const [ffmpegAvailable, setFfmpegAvailable] = useState(true);
 
   // Cinema format, look & voiceover state
+  const [videoStyle, setVideoStyle] = useState<VideoOutputStyle>('realistic');
   const [voicePersona, setVoicePersona] = useState<VoicePersona>('Charon');
   const [expressiveTts, setExpressiveTts] = useState(false);
   const [defaultColorGrade, setDefaultColorGrade] = useState<CinemaColorGrade>('cinematic-teal');
@@ -158,6 +161,9 @@ export default function App() {
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
   const [showSubtitles, setShowSubtitles] = useState(true);
   const [bRollLoadingSceneId, setBRollLoadingSceneId] = useState<string | null>(null);
+  const [animLoadingSceneId, setAnimLoadingSceneId] = useState<string | null>(null);
+  const [isGeneratingAnimation, setIsGeneratingAnimation] = useState(false);
+  const [animationProgressText, setAnimationProgressText] = useState<string | null>(null);
 
   // Quality review & export state
   const [qualityReview, setQualityReview] = useState<QualityReviewResult | null>(null);
@@ -264,14 +270,24 @@ export default function App() {
     setExportProgress(null);
     setExportError(null);
     setStages(
-      INITIAL_STAGES.map((s) =>
-        s.id === 'voice-tts'
-          ? {
-              ...s,
-              modelLabel: expressiveTts ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts',
-            }
-          : s
-      )
+      INITIAL_STAGES.map((s) => {
+        if (s.id === 'voice-tts') {
+          return {
+            ...s,
+            modelLabel: expressiveTts ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts',
+          };
+        }
+        if (s.id === 'visual-assets' && videoStyle === 'animated') {
+          return {
+            ...s,
+            label: '4A. AI Animation Art Director',
+            agentGroup: '3-Layer 2.5D Vector Studio',
+            modelLabel: 'gemini-4-hydrogen / gemini-3.5-flash-lite (Free)',
+            detail: 'Generates bespoke 3-layer 2.5D animated vector scenes for each beat.',
+          };
+        }
+        return s;
+      })
     );
 
     try {
@@ -371,11 +387,14 @@ export default function App() {
         detail: `Directed ${initialScenes.length} full-screen cinema scenes with dual-shot visual cues.`,
       });
 
-      // Stage 4: 2 Parallel Synthesis Branches — 4A AI Visual Curator (3-Shot Exact Match) + 4B Voiceover TTS
+      // Stage 4: 2 Parallel Synthesis Branches — 4A Realistic Visual Curator OR AI Animation Art Director + 4B Voiceover TTS
       const t4Footage = performance.now();
       updateStage('visual-assets', {
         status: 'running',
-        detail: `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
+        detail:
+          videoStyle === 'animated'
+            ? `AI Animation Art Director illustrating ${initialScenes.length} bespoke 3-layer 2.5D animated scenes with free-tier Gemini…`
+            : `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
       });
 
       const t4Voice = performance.now();
@@ -388,6 +407,7 @@ export default function App() {
       let hdVideoHits = 0;
       let hdPhotoHits = 0;
       let multiShotHits = 0;
+      let animatedHits = 0;
       let footageDone = 0;
       const usedMediaUrls: string[] = [];
 
@@ -451,16 +471,68 @@ export default function App() {
         });
       };
 
-      const footagePromise = (async () => {
-        // Sequential curation guarantees zero repeated photos/videos across adjacent scenes while running in parallel with TTS
-        for (let i = 0; i < sceneDrafts.length; i++) {
-          await scoutOneSceneFootage(i);
+      const animateOneScene = async (idx: number) => {
+        const current = sceneDrafts[idx];
+        try {
+          const res = await postJson<{ animatedMedia: AnimatedSceneAsset }>(
+            '/api/agents/generate-animated-scene',
+            {
+              sceneTitle: current.title,
+              exactVisualSubject: current.visual.exactVisualSubject || current.title,
+              shotPrompt: current.visual.shotPrompt || '',
+              narration: current.narration || '',
+              accentHex: current.visual.accentHex || '#38bdf8',
+              colorGrade: current.visual.colorGrade || defaultColorGrade,
+              aspectRatio,
+              sceneIndex: idx,
+            }
+          );
+          if (res.animatedMedia) {
+            animatedHits += 1;
+            sceneDrafts[idx] = {
+              ...sceneDrafts[idx],
+              visual: {
+                ...sceneDrafts[idx].visual,
+                animatedMedia: { ...res.animatedMedia, loading: false },
+              },
+            };
+          }
+        } catch {
+          // Keep procedural fallback if an individual animated call fails
         }
+        footageDone += 1;
+        setScenes([...sceneDrafts]);
         updateStage('visual-assets', {
-          status: 'done',
-          durationMs: performance.now() - t4Footage,
-          detail: `AI verified ${hdVideoHits} HD videos + ${hdPhotoHits} exact-match photography sequences (${multiShotHits} multi-shot scenes).`,
+          status: 'running',
+          detail: `Illustrated ${footageDone}/${sceneDrafts.length} bespoke 3-layer 2.5D animated scenes…`,
         });
+      };
+
+      const footagePromise = (async () => {
+        if (videoStyle === 'animated') {
+          for (let i = 0; i < sceneDrafts.length; i += 2) {
+            const batch = [animateOneScene(i)];
+            if (i + 1 < sceneDrafts.length) {
+              batch.push(animateOneScene(i + 1));
+            }
+            await Promise.all(batch);
+          }
+          updateStage('visual-assets', {
+            status: 'done',
+            durationMs: performance.now() - t4Footage,
+            detail: `Generated ${animatedHits}/${sceneDrafts.length} bespoke 3-layer 2.5D animated vector scenes with free-tier Gemini.`,
+          });
+        } else {
+          // Sequential curation guarantees zero repeated photos/videos across adjacent scenes while running in parallel with TTS
+          for (let i = 0; i < sceneDrafts.length; i++) {
+            await scoutOneSceneFootage(i);
+          }
+          updateStage('visual-assets', {
+            status: 'done',
+            durationMs: performance.now() - t4Footage,
+            detail: `AI verified ${hdVideoHits} HD videos + ${hdPhotoHits} exact-match photography sequences (${multiShotHits} multi-shot scenes).`,
+          });
+        }
       })();
 
       let voicedOk = 0;
@@ -679,11 +751,183 @@ export default function App() {
     }
   };
 
-  // Full HD Video Render + FFmpeg MP4 Export
-  const handleRenderFinalVideo = async () => {
+  // Generate bespoke 3-layer 2.5D animated vector artwork for all existing scenes using free-tier Gemini
+  const generateAnimatedScenesForList = async (
+    targetScenes: StoryboardScene[]
+  ): Promise<StoryboardScene[]> => {
+    if (targetScenes.length === 0) return targetScenes;
+    setIsGeneratingAnimation(true);
+    setAnimationProgressText(
+      `Illustrating 0/${targetScenes.length} animated scenes with free-tier Gemini…`
+    );
+    const working: StoryboardScene[] = [...targetScenes];
+    let doneCount = 0;
+
+    const runOne = async (idx: number) => {
+      const current = working[idx];
+      try {
+        const res = await postJson<{ animatedMedia: AnimatedSceneAsset }>(
+          '/api/agents/generate-animated-scene',
+          {
+            sceneTitle: current.title,
+            exactVisualSubject: current.visual.exactVisualSubject || current.title,
+            shotPrompt: current.visual.shotPrompt || '',
+            narration: current.narration || '',
+            accentHex: current.visual.accentHex || '#38bdf8',
+            colorGrade: current.visual.colorGrade || defaultColorGrade,
+            aspectRatio,
+            sceneIndex: idx,
+          }
+        );
+        if (res.animatedMedia) {
+          working[idx] = {
+            ...working[idx],
+            visual: {
+              ...working[idx].visual,
+              animatedMedia: { ...res.animatedMedia, loading: false },
+            },
+          };
+        }
+      } catch {
+        // Keep existing scene state if a single scene fails
+      }
+      doneCount += 1;
+      setScenes([...working]);
+      setAnimationProgressText(
+        `Illustrated ${doneCount}/${working.length} 3-layer animated scenes (Gemini Free AI)…`
+      );
+    };
+
+    try {
+      for (let i = 0; i < working.length; i += 2) {
+        const batch = [runOne(i)];
+        if (i + 1 < working.length) {
+          batch.push(runOne(i + 1));
+        }
+        await Promise.all(batch);
+      }
+    } finally {
+      setIsGeneratingAnimation(false);
+      setAnimationProgressText(null);
+    }
+    return working;
+  };
+
+  const handleGenerateAnimatedVideo = async () => {
+    if (scenes.length === 0 || isGeneratingAnimation) return;
+    setVideoStyle('animated');
+    setExportError(null);
+    await generateAnimatedScenesForList(scenes);
+  };
+
+  const handleRegenerateSceneAnimation = async (sceneId: string) => {
+    const idx = scenes.findIndex((s) => s.id === sceneId);
+    if (idx < 0) return;
+    const target = scenes[idx];
+    setAnimLoadingSceneId(sceneId);
+    try {
+      const res = await postJson<{ animatedMedia: AnimatedSceneAsset }>(
+        '/api/agents/generate-animated-scene',
+        {
+          sceneTitle: target.title,
+          exactVisualSubject: target.visual.exactVisualSubject || target.title,
+          shotPrompt: target.visual.shotPrompt || '',
+          narration: target.narration || '',
+          accentHex: target.visual.accentHex || '#38bdf8',
+          colorGrade: target.visual.colorGrade || defaultColorGrade,
+          aspectRatio,
+          sceneIndex: idx + Math.floor(Math.random() * 5) + 1,
+        }
+      );
+      if (res.animatedMedia) {
+        setScenes((prev) =>
+          prev.map((s) =>
+            s.id === sceneId
+              ? {
+                  ...s,
+                  visual: {
+                    ...s.visual,
+                    animatedMedia: { ...res.animatedMedia, loading: false },
+                  },
+                }
+              : s
+          )
+        );
+        setVideoStyle('animated');
+      }
+    } catch {
+      // Keep current animated scene if request fails
+    } finally {
+      setAnimLoadingSceneId(null);
+    }
+  };
+
+  // Full HD Video Render + MP4 Export (supports both Realistic HD Cinema and AI Animated Video)
+  const handleRenderFinalVideo = async (overrideStyle?: VideoOutputStyle) => {
     if (scenes.length === 0) return;
+    const chosenStyle = overrideStyle ?? videoStyle;
+    setVideoStyle(chosenStyle);
     setExportError(null);
     jumpToSection('export');
+
+    let scenesToExport = scenes;
+    if (chosenStyle === 'animated') {
+      const missingAnim = scenes.some((s) => !s.visual.animatedMedia?.midgroundSvgDataUrl);
+      if (missingAnim) {
+        scenesToExport = await generateAnimatedScenesForList(scenes);
+      }
+    } else if (chosenStyle === 'realistic') {
+      const missingRealistic = scenes.some(
+        (s) =>
+          !s.visual.bRollMedia ||
+          (s.visual.bRollMedia.mediaKind === 'procedural' && !s.visual.bRollMedia.imageUrl && !s.visual.bRollMedia.videoUrl)
+      );
+      if (missingRealistic) {
+        const working = [...scenes];
+        const usedUrls: string[] = [];
+        for (let i = 0; i < working.length; i++) {
+          const cur = working[i];
+          if (cur.visual.bRollMedia?.imageUrl || cur.visual.bRollMedia?.videoUrl) continue;
+          setExportProgress({
+            phase: 'preparing',
+            percent: Math.round(((i + 1) / working.length) * 20),
+            message: `Curating realistic HD footage for scene ${i + 1}/${working.length}…`,
+          });
+          try {
+            const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
+              exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+              videoSearchQuery: cur.visual.videoSearchQuery || cur.title,
+              secondaryShotQuery: cur.visual.secondaryShotQuery || '',
+              tertiaryShotQuery: cur.visual.tertiaryShotQuery || '',
+              fallbackVideoQuery: cur.visual.fallbackVideoQuery || cur.visual.headline,
+              shotPrompt: cur.visual.shotPrompt || '',
+              narration: cur.narration || '',
+              sceneTitle: cur.title,
+              sceneIndex: i,
+              excludeUrls: usedUrls,
+            });
+            if (res.bRollMedia) {
+              for (const u of [
+                res.bRollMedia.videoUrl,
+                res.bRollMedia.imageUrl,
+                res.bRollMedia.secondaryImageUrl,
+                res.bRollMedia.tertiaryImageUrl,
+              ]) {
+                if (u) usedUrls.push(u);
+              }
+              working[i] = {
+                ...cur,
+                visual: { ...cur.visual, bRollMedia: { ...res.bRollMedia, loading: false } },
+              };
+            }
+          } catch {
+            // Keep existing scene backdrop if scout fails
+          }
+        }
+        setScenes(working);
+        scenesToExport = working;
+      }
+    }
 
     if (exportedBlobRef.current) {
       URL.revokeObjectURL(exportedBlobRef.current);
@@ -693,10 +937,11 @@ export default function App() {
 
     try {
       const result = await exportFullVideo({
-        scenes,
+        scenes: scenesToExport,
         projectTitle: analysis?.projectTitle || 'FrameCast Cinema',
         showSubtitles,
         aspectRatio,
+        videoStyle: chosenStyle,
         onProgress: setExportProgress,
       });
       exportedBlobRef.current = result.blobUrl;
@@ -761,6 +1006,8 @@ export default function App() {
             {/* Left 5 Columns: Cinema Format, Voiceover & Source Input */}
             <div className="lg:col-span-5">
               <StudioComposerPanel
+                videoStyle={videoStyle}
+                onVideoStyleChange={setVideoStyle}
                 voicePersona={voicePersona}
                 onVoicePersonaChange={setVoicePersona}
                 expressiveTts={expressiveTts}
@@ -803,6 +1050,10 @@ export default function App() {
                 defaultOverlayStyle={defaultOverlayStyle}
                 aspectRatio={aspectRatio}
                 language={language}
+                videoStyle={videoStyle}
+                onVideoStyleChange={setVideoStyle}
+                isGeneratingAnimation={isGeneratingAnimation}
+                onGenerateAnimatedVideo={handleGenerateAnimatedVideo}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
               />
@@ -901,10 +1152,13 @@ export default function App() {
         <section id="storyboard" className="scroll-mt-20">
           <StoryboardEditor
             scenes={scenes}
+            videoStyle={videoStyle}
             bRollLoadingSceneId={bRollLoadingSceneId}
+            animLoadingSceneId={animLoadingSceneId}
             onUpdateScene={handleUpdateScene}
             onRegenerateSceneVoice={(sceneId) => handleRegenerateSceneVoice(sceneId)}
             onRegenerateSceneBRoll={handleRegenerateSceneBRoll}
+            onRegenerateSceneAnimation={handleRegenerateSceneAnimation}
             onPreviewSceneInStudio={(index) => {
               setActiveSceneIndex(index);
               jumpToSection('studio');
@@ -922,6 +1176,11 @@ export default function App() {
             scenes={scenes}
             aspectRatio={aspectRatio}
             language={language}
+            videoStyle={videoStyle}
+            onVideoStyleChange={setVideoStyle}
+            isGeneratingAnimation={isGeneratingAnimation}
+            animationProgressText={animationProgressText}
+            onGenerateAnimatedVideo={handleGenerateAnimatedVideo}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
             onRunQualityReview={() =>

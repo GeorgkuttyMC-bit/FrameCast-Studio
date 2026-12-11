@@ -1,18 +1,22 @@
-import { Eye, Film, Loader2, RefreshCw, Volume2 } from 'lucide-react';
+import { Eye, Film, Layers, Loader2, RefreshCw, Volume2 } from 'lucide-react';
 import { COLOR_GRADE_OPTIONS, OVERLAY_STYLE_OPTIONS } from '../data/presets';
 import {
   CameraMotionType,
   CinemaColorGrade,
   CinemaOverlayStyle,
   StoryboardScene,
+  VideoOutputStyle,
 } from '../types/studio';
 
 interface StoryboardEditorProps {
   scenes: StoryboardScene[];
+  videoStyle: VideoOutputStyle;
   bRollLoadingSceneId: string | null;
+  animLoadingSceneId: string | null;
   onUpdateScene: (sceneId: string, patch: Partial<StoryboardScene>) => void;
   onRegenerateSceneVoice: (sceneId: string) => void;
   onRegenerateSceneBRoll: (sceneId: string) => void;
+  onRegenerateSceneAnimation: (sceneId: string) => void;
   onPreviewSceneInStudio: (index: number) => void;
   onGoToStudio: () => void;
 }
@@ -27,10 +31,13 @@ const CAMERA_MOTIONS: { value: CameraMotionType; label: string }[] = [
 
 export function StoryboardEditor({
   scenes,
+  videoStyle,
   bRollLoadingSceneId,
+  animLoadingSceneId,
   onUpdateScene,
   onRegenerateSceneVoice,
   onRegenerateSceneBRoll,
+  onRegenerateSceneAnimation,
   onPreviewSceneInStudio,
   onGoToStudio,
 }: StoryboardEditorProps) {
@@ -76,8 +83,11 @@ export function StoryboardEditor({
         {scenes.map((scene, index) => {
           const duration = scene.actualAudioDurationSec || scene.estimatedDurationSec || 6;
           const bRoll = scene.visual.bRollMedia;
+          const anim = scene.visual.animatedMedia;
           const isScouting = bRollLoadingSceneId === scene.id;
+          const isAnimating = animLoadingSceneId === scene.id;
           const thumbUrl = bRoll?.posterUrl || bRoll?.imageUrl;
+          const showAnimPreview = videoStyle === 'animated' && Boolean(anim?.midgroundSvgDataUrl);
 
           return (
             <article
@@ -136,6 +146,20 @@ export function StoryboardEditor({
 
                   <button
                     type="button"
+                    onClick={() => onRegenerateSceneAnimation(scene.id)}
+                    disabled={isAnimating}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    {isAnimating ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Layers className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isAnimating ? 'Animating…' : anim ? 'Re-Animate' : 'Animate Scene'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onRegenerateSceneVoice(scene.id)}
                     disabled={scene.audioLoading}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors"
@@ -155,7 +179,31 @@ export function StoryboardEditor({
                 {/* Left 3 cols: Footage Shot Thumbnails */}
                 <div className="lg:col-span-3 space-y-2">
                   <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-900 border border-slate-200">
-                    {thumbUrl ? (
+                    {showAnimPreview && anim ? (
+                      <>
+                        {anim.backgroundSvgDataUrl && (
+                          <img
+                            src={anim.backgroundSvgDataUrl}
+                            alt={`${scene.title} animated background`}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        {anim.midgroundSvgDataUrl && (
+                          <img
+                            src={anim.midgroundSvgDataUrl}
+                            alt={`${scene.title} animated subject`}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        {anim.foregroundSvgDataUrl && (
+                          <img
+                            src={anim.foregroundSvgDataUrl}
+                            alt={`${scene.title} animated foreground`}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                      </>
+                    ) : thumbUrl ? (
                       <img
                         src={thumbUrl}
                         alt={scene.title}
@@ -163,15 +211,19 @@ export function StoryboardEditor({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                        HD Cinema Shot
+                        {videoStyle === 'animated' ? 'AI Animated Scene' : 'HD Cinema Shot'}
                       </div>
                     )}
-                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/70 text-white rounded">
-                      {bRoll?.mediaKind === 'video' ? 'HD VIDEO' : 'HD PHOTO'}
+                    <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/75 text-white rounded">
+                      {showAnimPreview
+                        ? 'AI ANIMATED 2.5D'
+                        : bRoll?.mediaKind === 'video'
+                          ? 'HD VIDEO'
+                          : 'HD PHOTO'}
                     </span>
                   </div>
 
-                  {(bRoll?.secondaryImageUrl || bRoll?.tertiaryImageUrl) && (
+                  {!showAnimPreview && (bRoll?.secondaryImageUrl || bRoll?.tertiaryImageUrl) && (
                     <div className="grid grid-cols-2 gap-1.5">
                       {bRoll?.secondaryImageUrl && (
                         <div className="relative aspect-video rounded overflow-hidden border border-slate-200 bg-slate-900">
@@ -200,10 +252,16 @@ export function StoryboardEditor({
                     </div>
                   )}
 
-                  {bRoll?.relevanceNote && (
-                    <p className="text-[11px] text-slate-600 leading-snug bg-slate-50 border border-slate-100 rounded-md px-2.5 py-1.5">
-                      {bRoll.relevanceNote}
+                  {showAnimPreview && anim?.artDirectionNote ? (
+                    <p className="text-[11px] text-slate-600 leading-snug bg-blue-50/50 border border-blue-100 rounded-md px-2.5 py-1.5">
+                      {anim.artDirectionNote} ({anim.motionStyle})
                     </p>
+                  ) : (
+                    bRoll?.relevanceNote && (
+                      <p className="text-[11px] text-slate-600 leading-snug bg-slate-50 border border-slate-100 rounded-md px-2.5 py-1.5">
+                        {bRoll.relevanceNote}
+                      </p>
+                    )
                   )}
 
                   {scene.audioDataUrl && (

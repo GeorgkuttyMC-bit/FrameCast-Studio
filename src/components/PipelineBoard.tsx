@@ -39,6 +39,11 @@ const FREE_STACK_ROWS = [
     tech: 'Gemini 3.5 Flash Lite + Wikipedia / Openverse / Wikimedia / NASA',
   },
   {
+    layer: 'AI Animation Art Director',
+    role: 'Generate 3-layer 2.5D illustrated scenes with 60fps parallax & motion accents',
+    tech: 'Gemini 4 Hydrogen / Gemini 3.5 Flash Lite (Free)',
+  },
+  {
     layer: 'Voiceover Narration Agent',
     role: 'Synthesize natural multilingual 24kHz WAV narration per scene',
     tech: 'Gemini 3.8 Flash Lite TTS / Flash TTS (Free)',

@@ -1,5 +1,7 @@
 export type WorkspaceTab = 'studio' | 'pipeline' | 'storyboard' | 'export';
 
+export type VideoOutputStyle = 'realistic' | 'animated';
+
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
 
 export type VideoLanguage = 'en' | 'ml' | 'de';
@@ -132,6 +134,39 @@ export interface BRollMediaAsset {
   loading?: boolean;
 }
 
+export type AnimatedAccentType =
+  | 'sunbeams'
+  | 'floating-sparks'
+  | 'water-ripples'
+  | 'starfield'
+  | 'wind-flow'
+  | 'pulse-rings'
+  | 'leaf-drift';
+
+export type AnimatedMotionStyle =
+  | 'parallax-glide'
+  | 'hero-float'
+  | 'zoom-reveal'
+  | 'wave-drift'
+  | 'orbital-spin';
+
+export interface AnimatedSceneAsset {
+  backgroundSvgDataUrl: string;
+  midgroundSvgDataUrl: string;
+  foregroundSvgDataUrl: string;
+  motionStyle: AnimatedMotionStyle;
+  animatedAccents: AnimatedAccentType;
+  palette: {
+    bgTop: string;
+    bgBottom: string;
+    accent: string;
+    highlight: string;
+  };
+  artDirectionNote: string;
+  modelUsed: string;
+  loading?: boolean;
+}
+
 export interface SceneVisualAsset {
   overlayStyle: CinemaOverlayStyle;
   colorGrade: CinemaColorGrade;
@@ -150,6 +185,7 @@ export interface SceneVisualAsset {
   cameraMotion: CameraMotionType;
   bRollTheme: BRollTheme;
   bRollMedia?: BRollMediaAsset;
+  animatedMedia?: AnimatedSceneAsset;
 }
 
 export interface StoryboardScene {

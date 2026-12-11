@@ -1496,6 +1496,185 @@ Strict Selection Rules:
     }
   });
 
+  // Stage 4A-Alt: Free AI Animated Video Art Director Agent (Gemini 4 Hydrogen / Gemini 3.5 Flash Lite)
+  // Generates bespoke 3-layer vector illustration scenes (Background, Hero Midground, Foreground) + 60fps choreography
+  // strictly tailored to the scene's exact content using 100% free-tier Gemini models.
+  router.post('/agents/generate-animated-scene', async (req: Request, res: Response) => {
+    try {
+      const {
+        sceneTitle = 'Animated Scene',
+        narration = '',
+        exactVisualSubject = '',
+        shotPrompt = '',
+        colorGrade = 'cinematic-teal',
+        aspectRatio = '16:9',
+      }: {
+        sceneTitle?: string;
+        narration?: string;
+        exactVisualSubject?: string;
+        shotPrompt?: string;
+        colorGrade?: string;
+        aspectRatio?: string;
+      } = req.body ?? {};
+
+      const dimMap: Record<string, { w: number; h: number }> = {
+        '16:9': { w: 1280, h: 720 },
+        '9:16': { w: 720, h: 1280 },
+        '1:1': { w: 1080, h: 1080 },
+        '4:5': { w: 864, h: 1080 },
+      };
+      const { w, h } = dimMap[aspectRatio] || dimMap['16:9'];
+
+      const safeHex = (val: unknown, fallback: string): string =>
+        typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim()) ? val.trim() : fallback;
+
+      const sanitizeSvgToDataUrl = (raw: string, fallbackInner: string): string => {
+        const match = String(raw || '').match(/<svg[\s\S]*?<\/svg>/i);
+        let svg = match ? match[0] : '';
+
+        if (svg) {
+          // Strip dangerous / tainting tags & attributes while preserving rich vector illustration primitives
+          svg = svg
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+            .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+            .replace(/<image[\s\S]*?(\/>|<\/image>)/gi, '')
+            .replace(/<text[\s\S]*?<\/text>/gi, '')
+            .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+            .replace(/(xlink:)?href\s*=\s*["']\s*(?:https?:|javascript:|data:)[^"']*["']/gi, '')
+            .replace(/url\(\s*['"]?\s*https?:[^)]+\)/gi, 'none');
+
+          // Normalize root <svg> tag so browsers rasterize at exact crisp HD dimensions
+          svg = svg.replace(
+            /<svg[^>]*>/i,
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`
+          );
+        }
+
+        if (!svg || svg.length < 70 || !svg.includes('</svg>')) {
+          svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${fallbackInner}</svg>`;
+        }
+
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      };
+
+      let modelUsed = PRIMARY_TEXT_MODEL;
+      const response = await generateWithFreeTextModel((model, isFallback) => {
+        modelUsed = model;
+        return {
+          model,
+          contents: `Create a vivid, modern editorial 2.5D animated vector scene (Kurzgesagt / Vox / Apple Keynote illustration aesthetic) that visually depicts the EXACT content of this narration in 3 parallax SVG layers.
+
+Target Canvas: ${w} x ${h} (aspect ratio ${aspectRatio})
+Scene Title: ${sceneTitle}
+Exact Visual Subject: ${exactVisualSubject || sceneTitle}
+Director Visual Note: ${shotPrompt || sceneTitle}
+Exact Narration: "${narration || sceneTitle}"
+Color Mood: ${colorGrade}
+
+STRICT ILLUSTRATION REQUIREMENTS:
+1. Return THREE complete, valid standalone SVG strings with viewBox="0 0 ${w} ${h}" and xmlns="http://www.w3.org/2000/svg":
+   - backgroundSvg: Full-bleed illustrated environment filling 0,0 to ${w},${h} (rich multi-stop <linearGradient>/<radialGradient> sky/backdrop, atmospheric hills/horizon/skyline/ocean/nebula/interior walls, warm lighting glow).
+   - midgroundSvg: Transparent background! Draw the DETAILED HERO SUBJECT(S) of the exact narration right in the visual sweet spot (centered slightly above middle so subtitles at the bottom never cover it). Use 14 to 32 rich vector elements (<path>, <circle>, <ellipse>, <rect>, <polygon>, <g>, <defs> gradients) with highlights, depth shadows, and recognizable silhouettes matching "${exactVisualSubject || sceneTitle}".
+   - foregroundSvg: Transparent background! Draw depth-framing foreground silhouettes/details around the outer edges or lower corners (e.g., leaves, palm fronds, clouds, waves, glowing nodes, foreground ridge, soft bokeh orbs) so parallax motion creates genuine 3D depth.
+2. ZERO <text> elements inside any SVG! Do NOT write letters, labels, or numbers in the SVGs.
+3. ZERO external URLs, ZERO <image>, ZERO <script>, ZERO <foreignObject>. Use unique gradient IDs per layer (bgG1, midG1, fgG1, etc.).
+4. Choose the best motionStyle and animatedAccents matching the physical scene (e.g. 'water-ripples' for backwaters/ocean, 'sunbeams' for solar/nature, 'starfield' for space, 'wind-flow' for wind/flight, 'pulse-rings' for tech/energy, 'leaf-drift' for forests/hills, 'floating-sparks' for general warm cinema).`,
+          config: {
+            systemInstruction:
+              'You are a Lead 2.5D Motion-Graphics Illustrator & Art Director. Produce clean, artistic, richly shaded multi-layer SVG vector scenes that unmistakably illustrate the exact real-world subject in the user prompt. Output strict JSON only.',
+            ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                backgroundSvg: { type: Type.STRING },
+                midgroundSvg: { type: Type.STRING },
+                foregroundSvg: { type: Type.STRING },
+                motionStyle: {
+                  type: Type.STRING,
+                  enum: ['parallax-glide', 'hero-float', 'zoom-reveal', 'wave-drift', 'orbital-spin'],
+                },
+                animatedAccents: {
+                  type: Type.STRING,
+                  enum: [
+                    'sunbeams',
+                    'floating-sparks',
+                    'water-ripples',
+                    'starfield',
+                    'wind-flow',
+                    'pulse-rings',
+                    'leaf-drift',
+                  ],
+                },
+                palette: {
+                  type: Type.OBJECT,
+                  properties: {
+                    bgTop: { type: Type.STRING },
+                    bgBottom: { type: Type.STRING },
+                    accent: { type: Type.STRING },
+                    highlight: { type: Type.STRING },
+                  },
+                  required: ['bgTop', 'bgBottom', 'accent', 'highlight'],
+                },
+                artDirectionNote: { type: Type.STRING },
+              },
+              required: [
+                'backgroundSvg',
+                'midgroundSvg',
+                'foregroundSvg',
+                'motionStyle',
+                'animatedAccents',
+                'palette',
+                'artDirectionNote',
+              ],
+            },
+          },
+        };
+      });
+
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+        backgroundSvg?: string;
+        midgroundSvg?: string;
+        foregroundSvg?: string;
+        motionStyle?: string;
+        animatedAccents?: string;
+        palette?: { bgTop?: string; bgBottom?: string; accent?: string; highlight?: string };
+        artDirectionNote?: string;
+      };
+
+      const palette = {
+        bgTop: safeHex(parsed.palette?.bgTop, '#0f172a'),
+        bgBottom: safeHex(parsed.palette?.bgBottom, '#1e3a5f'),
+        accent: safeHex(parsed.palette?.accent, '#38bdf8'),
+        highlight: safeHex(parsed.palette?.highlight, '#fbbf24'),
+      };
+
+      const fallbackBg = `<defs><linearGradient id="fbBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${palette.bgTop}"/><stop offset="100%" stop-color="${palette.bgBottom}"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#fbBg)"/><circle cx="${Math.round(w * 0.72)}" cy="${Math.round(h * 0.28)}" r="${Math.round(Math.min(w, h) * 0.16)}" fill="${palette.highlight}" opacity="0.22"/><path d="M0 ${Math.round(h * 0.72)} Q ${Math.round(w * 0.35)} ${Math.round(h * 0.56)} ${w} ${Math.round(h * 0.7)} L ${w} ${h} L 0 ${h} Z" fill="${palette.accent}" opacity="0.24"/>`;
+      const fallbackMid = `<circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.46)}" r="${Math.round(Math.min(w, h) * 0.18)}" fill="${palette.accent}" opacity="0.85"/><circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.46)}" r="${Math.round(Math.min(w, h) * 0.11)}" fill="${palette.highlight}" opacity="0.9"/>`;
+      const fallbackFg = `<circle cx="${Math.round(w * 0.15)}" cy="${Math.round(h * 0.22)}" r="16" fill="${palette.highlight}" opacity="0.3"/><circle cx="${Math.round(w * 0.85)}" cy="${Math.round(h * 0.68)}" r="22" fill="${palette.accent}" opacity="0.25"/>`;
+
+      res.json({
+        animatedMedia: {
+          backgroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.backgroundSvg || '', fallbackBg),
+          midgroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.midgroundSvg || '', fallbackMid),
+          foregroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.foregroundSvg || '', fallbackFg),
+          motionStyle: parsed.motionStyle || 'parallax-glide',
+          animatedAccents: parsed.animatedAccents || 'floating-sparks',
+          palette,
+          artDirectionNote: (
+            parsed.artDirectionNote ||
+            `Custom 3-layer AI vector animation depicting ${exactVisualSubject || sceneTitle}.`
+          ).slice(0, 180),
+          modelUsed,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   // Stage 4B: Voice Generation Agent (Free Gemini 3.8 TTS via v1beta with automatic fallback)
   router.post('/agents/generate-voice', async (req: Request, res: Response) => {
     try {

@@ -1,7 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Film, Pause, Play, RotateCcw, Subtitles, Volume2, VolumeX } from 'lucide-react';
+import {
+  Film,
+  Layers,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Subtitles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { renderStudioFrame } from '../engine/sceneRenderer';
 import {
+  AnimatedSceneAsset,
   BRollMediaAsset,
   CinemaColorGrade,
   CinemaOverlayStyle,
@@ -10,6 +21,7 @@ import {
   VIDEO_LANGUAGE_OPTIONS,
   VideoAspectRatio,
   VideoLanguage,
+  VideoOutputStyle,
 } from '../types/studio';
 
 interface VideoMonitorProps {
@@ -21,6 +33,10 @@ interface VideoMonitorProps {
   defaultOverlayStyle: CinemaOverlayStyle;
   aspectRatio: VideoAspectRatio;
   language: VideoLanguage;
+  videoStyle: VideoOutputStyle;
+  onVideoStyleChange: (style: VideoOutputStyle) => void;
+  isGeneratingAnimation: boolean;
+  onGenerateAnimatedVideo: () => void;
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
 }
@@ -34,22 +50,33 @@ export function VideoMonitor({
   defaultOverlayStyle,
   aspectRatio,
   language,
+  videoStyle,
+  onVideoStyleChange,
+  isGeneratingAnimation,
+  onGenerateAnimatedVideo,
   showSubtitles,
   onToggleSubtitles,
 }: VideoMonitorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Per-scene cached media elements
+  // Per-scene cached realistic media elements
   const bRollVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const bRollImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const secondaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const tertiaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
+  // Per-scene cached animated 2.5D SVG layer elements
+  const animBgRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const animMidRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const animFgRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [sceneElapsedSec, setSceneElapsedSec] = useState(0);
   const [sampleBRoll, setSampleBRoll] = useState<BRollMediaAsset | null>(null);
+  const [sampleAnimated, setSampleAnimated] = useState<AnimatedSceneAsset | null>(null);
+  const [sampleAnimLoading, setSampleAnimLoading] = useState(false);
 
   const isPlayingRef = useRef(false);
   const activeIdxRef = useRef(activeSceneIndex);
@@ -91,6 +118,43 @@ export function VideoMonitor({
     };
   }, [scenes.length, sampleBRoll]);
 
+  // Auto-generate a free-tier animated preview scene when user switches to AI Animated mode before generating a full storyboard
+  useEffect(() => {
+    if (scenes.length > 0 || videoStyle !== 'animated' || sampleAnimated || sampleAnimLoading) {
+      return;
+    }
+    let cancelled = false;
+    setSampleAnimLoading(true);
+    fetch('/api/agents/generate-animated-scene', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sceneTitle: 'Clean Energy Transformation',
+        exactVisualSubject: 'sunlit photovoltaic solar farm and coastal offshore wind turbines at golden hour',
+        shotPrompt: 'Wide stylized 2.5D animated vector illustration of glowing solar arrays and graceful coastal wind turbines under warm sunbeams',
+        narration:
+          'Across sunlit plains and coastal horizons, modern renewable technology is transforming how cities power everyday life.',
+        accentHex: '#38bdf8',
+        colorGrade: defaultColorGrade,
+        aspectRatio,
+        sceneIndex: 0,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.animatedMedia) {
+          setSampleAnimated(data.animatedMedia as AnimatedSceneAsset);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setSampleAnimLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scenes.length, videoStyle, sampleAnimated, sampleAnimLoading, defaultColorGrade, aspectRatio]);
+
   const fallbackSampleScene: StoryboardScene = useMemo(
     () => ({
       id: 'sample-preview',
@@ -103,12 +167,16 @@ export function VideoMonitor({
       visual: {
         overlayStyle: defaultOverlayStyle,
         colorGrade: defaultColorGrade,
-        kicker: 'CINEMA PREVIEW',
+        kicker: videoStyle === 'animated' ? 'AI ANIMATED PREVIEW' : 'CINEMA PREVIEW',
         headline: 'The Global Clean Energy Transition',
-        subheadline: 'Realistic HD footage with multi-shot cuts and synchronized voiceover',
+        subheadline:
+          videoStyle === 'animated'
+            ? 'Free-tier Gemini 3-layer 2.5D vector animation with 60fps atmospheric motion'
+            : 'Realistic HD footage with multi-shot cuts and synchronized voiceover',
         accentHex: '#38bdf8',
         metrics: [{ label: 'Clean Power Growth', value: '2.4×' }],
-        captionHighlight: 'Realistic AI-directed cinema',
+        captionHighlight:
+          videoStyle === 'animated' ? 'Free-tier AI animated video' : 'Realistic AI-directed cinema',
         videoSearchQuery: 'solar farm aerial landscape',
         secondaryShotQuery: 'wind turbines ocean sunset',
         fallbackVideoQuery: 'renewable energy landscape',
@@ -122,9 +190,10 @@ export function VideoMonitor({
           searchQueryUsed: 'solar farm aerial landscape',
           loading: true,
         },
+        animatedMedia: sampleAnimated || undefined,
       },
     }),
-    [defaultColorGrade, defaultOverlayStyle, sampleBRoll]
+    [defaultColorGrade, defaultOverlayStyle, sampleBRoll, sampleAnimated, videoStyle]
   );
 
   const effectiveScenes = scenes.length > 0 ? scenes : [fallbackSampleScene];
@@ -155,8 +224,49 @@ export function VideoMonitor({
     for (const id of tertiaryImagesRef.current.keys()) {
       if (!validIds.has(id)) tertiaryImagesRef.current.delete(id);
     }
+    for (const id of animBgRef.current.keys()) {
+      if (!validIds.has(id)) animBgRef.current.delete(id);
+    }
+    for (const id of animMidRef.current.keys()) {
+      if (!validIds.has(id)) animMidRef.current.delete(id);
+    }
+    for (const id of animFgRef.current.keys()) {
+      if (!validIds.has(id)) animFgRef.current.delete(id);
+    }
 
     for (const sc of effectiveScenes) {
+      // Preload animated SVG data URLs
+      const anim = sc.visual.animatedMedia;
+      if (anim) {
+        if (anim.backgroundSvgDataUrl) {
+          const ex = animBgRef.current.get(sc.id);
+          if (!ex || ex.dataset.src !== anim.backgroundSvgDataUrl) {
+            const img = new Image();
+            img.dataset.src = anim.backgroundSvgDataUrl;
+            img.src = anim.backgroundSvgDataUrl;
+            animBgRef.current.set(sc.id, img);
+          }
+        }
+        if (anim.midgroundSvgDataUrl) {
+          const ex = animMidRef.current.get(sc.id);
+          if (!ex || ex.dataset.src !== anim.midgroundSvgDataUrl) {
+            const img = new Image();
+            img.dataset.src = anim.midgroundSvgDataUrl;
+            img.src = anim.midgroundSvgDataUrl;
+            animMidRef.current.set(sc.id, img);
+          }
+        }
+        if (anim.foregroundSvgDataUrl) {
+          const ex = animFgRef.current.get(sc.id);
+          if (!ex || ex.dataset.src !== anim.foregroundSvgDataUrl) {
+            const img = new Image();
+            img.dataset.src = anim.foregroundSvgDataUrl;
+            img.src = anim.foregroundSvgDataUrl;
+            animFgRef.current.set(sc.id, img);
+          }
+        }
+      }
+
       const bRoll = sc.visual.bRollMedia;
       if (!bRoll) continue;
 
@@ -331,10 +441,14 @@ export function VideoMonitor({
             sceneElapsedSec: idleMotionTime,
             sceneDurationSec: dur,
             showSubtitles,
+            videoStyle,
             bRollVideo: bRollVideosRef.current.get(scene.id) || null,
             bRollImage: bRollImagesRef.current.get(scene.id) || null,
             secondaryImage: secondaryImagesRef.current.get(scene.id) || null,
             tertiaryImage: tertiaryImagesRef.current.get(scene.id) || null,
+            animBgImage: animBgRef.current.get(scene.id) || null,
+            animMidImage: animMidRef.current.get(scene.id) || null,
+            animFgImage: animFgRef.current.get(scene.id) || null,
           });
         }
       }
@@ -348,6 +462,7 @@ export function VideoMonitor({
     effectiveScenes,
     projectTitle,
     showSubtitles,
+    videoStyle,
     canvasWidth,
     canvasHeight,
     onSelectSceneIndex,
@@ -372,8 +487,18 @@ export function VideoMonitor({
   };
 
   const bRollSource = currentScene.visual.bRollMedia?.sourceLabel || 'HD Cinema Engine';
+  const animAsset = currentScene.visual.animatedMedia;
+  const hasAnimatedScenes =
+    scenes.length > 0 && scenes.some((s) => Boolean(s.visual.animatedMedia?.midgroundSvgDataUrl));
   const langLabel = VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English';
   const progressPct = Math.min(100, (sceneElapsedSec / currentDuration) * 100);
+
+  const handleSelectAnimatedTab = () => {
+    onVideoStyleChange('animated');
+    if (scenes.length > 0 && !hasAnimatedScenes && !isGeneratingAnimation) {
+      onGenerateAnimatedVideo();
+    }
+  };
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
@@ -390,6 +515,14 @@ export function VideoMonitor({
             aspectRatio: `${canvasWidth} / ${canvasHeight}`,
           }}
         />
+        {(isGeneratingAnimation || (videoStyle === 'animated' && sampleAnimLoading)) && (
+          <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+            <span className="text-xs font-medium">
+              Generating 3-layer AI animated artwork with free-tier Gemini…
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Scrub Progress Bar */}
@@ -417,7 +550,13 @@ export function VideoMonitor({
               ) : (
                 <>
                   <Play className="w-4 h-4 fill-current" />
-                  <span>{scenes.length > 0 ? 'Play Video' : 'Preview Cinema'}</span>
+                  <span>
+                    {scenes.length > 0
+                      ? 'Play Video'
+                      : videoStyle === 'animated'
+                        ? 'Preview Animation'
+                        : 'Preview Cinema'}
+                  </span>
                 </>
               )}
             </button>
@@ -436,7 +575,36 @@ export function VideoMonitor({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Live Realistic vs AI Animated Preview Switcher */}
+            <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+              <button
+                type="button"
+                onClick={() => onVideoStyleChange('realistic')}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                  videoStyle === 'realistic'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Film className="w-3 h-3" />
+                <span>Realistic</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectAnimatedTab}
+                disabled={isGeneratingAnimation}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors disabled:opacity-60 ${
+                  videoStyle === 'animated'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Layers className="w-3 h-3" />
+                <span>AI Animated</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={onToggleSubtitles}
@@ -461,25 +629,42 @@ export function VideoMonitor({
           </div>
         </div>
 
-        {/* Active Footage Info */}
+        {/* Active Footage / Animation Info */}
         <div className="space-y-1 pt-2 border-t border-slate-100">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <div className="inline-flex items-center gap-1.5 min-w-0">
-              <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              {videoStyle === 'animated' ? (
+                <Layers className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              ) : (
+                <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              )}
               <span className="truncate">
-                {bRollSource}
-                {currentScene.visual.bRollMedia?.tertiaryImageUrl
-                  ? ' · 3-Shot Sequence'
-                  : currentScene.visual.bRollMedia?.secondaryImageUrl
-                    ? ' · 2-Shot Cut'
-                    : ''}
+                {videoStyle === 'animated'
+                  ? animAsset
+                    ? `AI Animated (${animAsset.modelUsed}) · 3-Layer 2.5D · ${animAsset.motionStyle}`
+                    : 'AI Animated Engine · Click AI Animated to build scenes'
+                  : `${bRollSource}${
+                      currentScene.visual.bRollMedia?.tertiaryImageUrl
+                        ? ' · 3-Shot Sequence'
+                        : currentScene.visual.bRollMedia?.secondaryImageUrl
+                          ? ' · 2-Shot Cut'
+                          : ''
+                    }`}
               </span>
             </div>
             <span className="font-mono text-[11px] text-slate-500 shrink-0">
-              {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} · {currentScene.visual.cameraMotion}
+              {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} ·{' '}
+              {videoStyle === 'animated'
+                ? animAsset?.motionStyle || 'hero-float'
+                : currentScene.visual.cameraMotion}
             </span>
           </div>
-          {currentScene.visual.bRollMedia?.relevanceNote && (
+          {videoStyle === 'animated' && animAsset?.artDirectionNote && (
+            <p className="text-[11px] text-slate-500 truncate">
+              Art direction: {animAsset.artDirectionNote}
+            </p>
+          )}
+          {videoStyle === 'realistic' && currentScene.visual.bRollMedia?.relevanceNote && (
             <p className="text-[11px] text-slate-500 truncate">
               Visual match: {currentScene.visual.bRollMedia.relevanceNote}
             </p>

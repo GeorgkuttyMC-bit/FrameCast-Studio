@@ -1,5 +1,10 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { getVideoDimensions, StoryboardScene, VideoAspectRatio } from '../types/studio';
+import {
+  getVideoDimensions,
+  StoryboardScene,
+  VideoAspectRatio,
+  VideoOutputStyle,
+} from '../types/studio';
 import { renderStudioFrame } from './sceneRenderer';
 
 export interface ExportProgress {
@@ -16,6 +21,7 @@ export interface ExportedVideoResult {
   durationSec: number;
   transcodedToMp4: boolean;
   encoderLabel: string;
+  videoStyle: VideoOutputStyle;
 }
 
 interface LoadedSceneMedia {
@@ -23,6 +29,9 @@ interface LoadedSceneMedia {
   image: HTMLImageElement | null;
   secondaryImage: HTMLImageElement | null;
   tertiaryImage: HTMLImageElement | null;
+  animBgImage: HTMLImageElement | null;
+  animMidImage: HTMLImageElement | null;
+  animFgImage: HTMLImageElement | null;
 }
 
 const FPS = 30;
@@ -219,6 +228,7 @@ async function encodeWithWebCodecsMp4(params: {
   projectTitle: string;
   showSubtitles: boolean;
   aspectRatio: VideoAspectRatio;
+  videoStyle: VideoOutputStyle;
   onProgress: (p: ExportProgress) => void;
 }): Promise<{ blob: Blob; encoderLabel: string } | null> {
   const {
@@ -232,6 +242,7 @@ async function encodeWithWebCodecsMp4(params: {
     projectTitle,
     showSubtitles,
     aspectRatio,
+    videoStyle,
     onProgress,
   } = params;
 
@@ -356,6 +367,7 @@ async function encodeWithWebCodecsMp4(params: {
       const sceneDur = sceneDurations[sceneIdx];
       const sceneFrames = Math.max(1, Math.round(sceneDur * FPS));
       const hasLiveVideo =
+        videoStyle === 'realistic' &&
         Boolean(media?.video) &&
         (media.video?.readyState ?? 0) >= 2 &&
         (media.video?.videoWidth ?? 0) > 0;
@@ -391,10 +403,14 @@ async function encodeWithWebCodecsMp4(params: {
           sceneElapsedSec: sceneLocalSec,
           sceneDurationSec: sceneDur,
           showSubtitles,
+          videoStyle,
           bRollVideo: media?.video || null,
           bRollImage: media?.image || null,
           secondaryImage: media?.secondaryImage || null,
           tertiaryImage: media?.tertiaryImage || null,
+          animBgImage: media?.animBgImage || null,
+          animMidImage: media?.animMidImage || null,
+          animFgImage: media?.animFgImage || null,
         });
 
         const timestampUs = globalFrameIdx * FRAME_DURATION_US;
@@ -490,9 +506,17 @@ export async function exportFullVideo(options: {
   projectTitle: string;
   showSubtitles: boolean;
   aspectRatio: VideoAspectRatio;
+  videoStyle?: VideoOutputStyle;
   onProgress: (p: ExportProgress) => void;
 }): Promise<ExportedVideoResult> {
-  const { scenes, projectTitle, showSubtitles, aspectRatio, onProgress } = options;
+  const {
+    scenes,
+    projectTitle,
+    showSubtitles,
+    aspectRatio,
+    videoStyle = 'realistic',
+    onProgress,
+  } = options;
 
   if (scenes.length === 0) {
     throw new Error('No storyboard scenes available to export.');
@@ -501,7 +525,10 @@ export async function exportFullVideo(options: {
   onProgress({
     phase: 'preparing',
     percent: 6,
-    message: 'Loading realistic HD footage, montage shots, and narration audio…',
+    message:
+      videoStyle === 'animated'
+        ? 'Loading AI animated scene layers and narration audio…'
+        : 'Loading realistic HD footage, montage shots, and narration audio…',
   });
 
   const audioCtx = new AudioContext();
@@ -516,19 +543,44 @@ export async function exportFullVideo(options: {
   for (let i = 0; i < scenes.length; i++) {
     const scene = scenes[i];
     const bRoll = scene.visual.bRollMedia;
+    const anim = scene.visual.animatedMedia;
 
-    const [buf, video, image, secondaryImage, tertiaryImage] = await Promise.all([
-      scene.audioDataUrl ? decodeSceneAudio(audioCtx, scene.audioDataUrl) : Promise.resolve(null),
-      bRoll?.videoUrl ? loadVideoElement(bRoll.videoUrl) : Promise.resolve(null),
-      bRoll?.imageUrl || bRoll?.posterUrl
-        ? loadImageElement(bRoll.imageUrl || bRoll.posterUrl || '')
-        : Promise.resolve(null),
-      bRoll?.secondaryImageUrl ? loadImageElement(bRoll.secondaryImageUrl) : Promise.resolve(null),
-      bRoll?.tertiaryImageUrl ? loadImageElement(bRoll.tertiaryImageUrl) : Promise.resolve(null),
-    ]);
+    const [buf, video, image, secondaryImage, tertiaryImage, animBgImage, animMidImage, animFgImage] =
+      await Promise.all([
+        scene.audioDataUrl ? decodeSceneAudio(audioCtx, scene.audioDataUrl) : Promise.resolve(null),
+        videoStyle === 'realistic' && bRoll?.videoUrl
+          ? loadVideoElement(bRoll.videoUrl)
+          : Promise.resolve(null),
+        videoStyle === 'realistic' && (bRoll?.imageUrl || bRoll?.posterUrl)
+          ? loadImageElement(bRoll.imageUrl || bRoll.posterUrl || '')
+          : Promise.resolve(null),
+        videoStyle === 'realistic' && bRoll?.secondaryImageUrl
+          ? loadImageElement(bRoll.secondaryImageUrl)
+          : Promise.resolve(null),
+        videoStyle === 'realistic' && bRoll?.tertiaryImageUrl
+          ? loadImageElement(bRoll.tertiaryImageUrl)
+          : Promise.resolve(null),
+        videoStyle === 'animated' && anim?.backgroundSvgDataUrl
+          ? loadImageElement(anim.backgroundSvgDataUrl)
+          : Promise.resolve(null),
+        videoStyle === 'animated' && anim?.midgroundSvgDataUrl
+          ? loadImageElement(anim.midgroundSvgDataUrl)
+          : Promise.resolve(null),
+        videoStyle === 'animated' && anim?.foregroundSvgDataUrl
+          ? loadImageElement(anim.foregroundSvgDataUrl)
+          : Promise.resolve(null),
+      ]);
 
     decodedBuffers.push(buf);
-    loadedMedia.push({ video, image, secondaryImage, tertiaryImage });
+    loadedMedia.push({
+      video,
+      image,
+      secondaryImage,
+      tertiaryImage,
+      animBgImage,
+      animMidImage,
+      animFgImage,
+    });
 
     const dur = buf ? buf.duration : scene.actualAudioDurationSec || scene.estimatedDurationSec || 7;
     sceneDurations.push(Math.max(3, dur));
@@ -549,7 +601,8 @@ export async function exportFullVideo(options: {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 42) || 'framecast-cinema';
-  const mp4FileName = `${safeSlug}-${aspectRatio.replace(':', 'x')}.mp4`;
+  const styleSuffix = videoStyle === 'animated' ? '-animated' : '';
+  const mp4FileName = `${safeSlug}${styleSuffix}-${aspectRatio.replace(':', 'x')}.mp4`;
 
   const releaseLoadedVideos = () => {
     for (const m of loadedMedia) {
@@ -572,6 +625,7 @@ export async function exportFullVideo(options: {
     projectTitle,
     showSubtitles,
     aspectRatio,
+    videoStyle,
     onProgress,
   });
 
@@ -582,7 +636,10 @@ export async function exportFullVideo(options: {
     onProgress({
       phase: 'done',
       percent: 100,
-      message: 'H.264 MP4 cinema video ready for download.',
+      message:
+        videoStyle === 'animated'
+          ? 'Animated H.264 MP4 video ready for download.'
+          : 'H.264 MP4 cinema video ready for download.',
     });
 
     return {
@@ -593,6 +650,7 @@ export async function exportFullVideo(options: {
       durationSec: totalDurationSec,
       transcodedToMp4: true,
       encoderLabel: webCodecsResult.encoderLabel,
+      videoStyle,
     };
   }
 
@@ -714,10 +772,14 @@ export async function exportFullVideo(options: {
         sceneElapsedSec: sceneLocalSec,
         sceneDurationSec: sceneDurations[sceneIdx],
         showSubtitles,
+        videoStyle,
         bRollVideo: media?.video || null,
         bRollImage: media?.image || null,
         secondaryImage: media?.secondaryImage || null,
         tertiaryImage: media?.tertiaryImage || null,
+        animBgImage: media?.animBgImage || null,
+        animMidImage: media?.animMidImage || null,
+        animFgImage: media?.animFgImage || null,
       });
 
       const pct = Math.min(82, 20 + Math.round((elapsedSec / totalDurationSec) * 62));
@@ -753,6 +815,7 @@ export async function exportFullVideo(options: {
       durationSec: totalDurationSec,
       transcodedToMp4: true,
       encoderLabel: 'Native Browser H.264 / AAC MP4',
+      videoStyle,
     };
   }
 
@@ -785,6 +848,7 @@ export async function exportFullVideo(options: {
         durationSec: totalDurationSec,
         transcodedToMp4: true,
         encoderLabel: 'Server FFmpeg H.264 / AAC MP4',
+        videoStyle,
       };
     }
   }
