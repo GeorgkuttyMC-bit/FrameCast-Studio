@@ -25,28 +25,28 @@ interface PipelineBoardProps {
 const FREE_STACK_ROWS = [
   {
     layer: 'Content & Script Director',
-    role: 'Extract PDF/DOCX/PPTX/URL & write cinematic voiceover script',
-    tech: 'Gemini 4 Hydrogen / 3.1 Flash Lite (Free Tier)',
+    role: 'Extract PDF/DOCX/PPTX/URL & write cinematic documentary narration',
+    tech: 'Gemini 4 Hydrogen + Gemini 3.5 Flash Lite (Free)',
   },
   {
     layer: 'Cinematography Director',
-    role: 'Direct scene shot lists, camera motion, color grades & dual visual queries',
-    tech: 'Gemini 4 Hydrogen (Structured JSON)',
+    role: 'Extract exact real-world subjects & 3 visual shot queries per scene',
+    tech: 'Gemini 4 Hydrogen (Medium Thinking JSON)',
   },
   {
-    layer: 'Realistic HD Footage Agent',
-    role: 'Scout authentic CC0 HD videos, NASA media & 1600px photography + cutaway shots',
-    tech: 'Wikimedia Commons CC0 Video + NASA Library + Wikimedia 1600px',
+    layer: 'AI Visual Curator Agent',
+    role: 'Verify & curate 3 exact-match HD shots per scene with zero off-topic clips',
+    tech: 'Gemini 3.5 Flash Lite + Wikipedia / Openverse / Wikimedia / NASA',
   },
   {
     layer: 'Voiceover Narration Agent',
     role: 'Synthesize natural multilingual 24kHz WAV narration per scene',
-    tech: 'Gemini 3.8 Flash Lite TTS / Flash TTS (Free Tier)',
+    tech: 'Gemini 3.8 Flash Lite TTS / Flash TTS (Free)',
   },
   {
     layer: 'Cinema Composer & Grader',
-    role: 'Composite dual-shot crossfades, Ken Burns motion, color grade, captions & MP4',
-    tech: 'HD HTML5 Canvas + Web Audio + FFmpeg H.264',
+    role: 'Composite 3-shot optical crossfades, camera motion, color grade & MP4',
+    tech: 'HD Canvas + Browser WebCodecs H.264 MP4 / FFmpeg',
   },
   {
     layer: 'Quality Director Review',

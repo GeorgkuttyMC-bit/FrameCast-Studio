@@ -98,10 +98,12 @@ export function StoryboardEditor({
                       <span className="font-mono">{duration.toFixed(1)}s</span>
                       <span>·</span>
                       <span>{bRoll?.sourceLabel || 'HD Cinema Engine'}</span>
-                      {bRoll?.secondaryImageUrl && (
+                      {(bRoll?.tertiaryImageUrl || bRoll?.secondaryImageUrl) && (
                         <>
                           <span>·</span>
-                          <span className="text-emerald-700 font-medium">2-Shot Cutaway Ready</span>
+                          <span className="text-emerald-700 font-medium">
+                            {bRoll?.tertiaryImageUrl ? '3-Shot Sequence Ready' : '2-Shot Cutaway Ready'}
+                          </span>
                         </>
                       )}
                     </div>
@@ -169,15 +171,39 @@ export function StoryboardEditor({
                     </span>
                   </div>
 
-                  {bRoll?.secondaryImageUrl && (
-                    <div className="flex items-center gap-2 text-[11px] text-slate-600">
-                      <img
-                        src={bRoll.secondaryImageUrl}
-                        alt="Cutaway shot"
-                        className="w-14 h-9 object-cover rounded border border-slate-200 shrink-0"
-                      />
-                      <span className="truncate">Cutaway Shot B crossfade</span>
+                  {(bRoll?.secondaryImageUrl || bRoll?.tertiaryImageUrl) && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {bRoll?.secondaryImageUrl && (
+                        <div className="relative aspect-video rounded overflow-hidden border border-slate-200 bg-slate-900">
+                          <img
+                            src={bRoll.secondaryImageUrl}
+                            alt="Cutaway Shot B"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1 left-1 px-1 py-0.5 text-[9px] font-mono bg-black/70 text-white rounded">
+                            SHOT B
+                          </span>
+                        </div>
+                      )}
+                      {bRoll?.tertiaryImageUrl && (
+                        <div className="relative aspect-video rounded overflow-hidden border border-slate-200 bg-slate-900">
+                          <img
+                            src={bRoll.tertiaryImageUrl}
+                            alt="Detail Shot C"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1 left-1 px-1 py-0.5 text-[9px] font-mono bg-black/70 text-white rounded">
+                            SHOT C
+                          </span>
+                        </div>
+                      )}
                     </div>
+                  )}
+
+                  {bRoll?.relevanceNote && (
+                    <p className="text-[11px] text-slate-600 leading-snug bg-slate-50 border border-slate-100 rounded-md px-2.5 py-1.5">
+                      {bRoll.relevanceNote}
+                    </p>
                   )}
 
                   {scene.audioDataUrl && (
@@ -206,10 +232,10 @@ export function StoryboardEditor({
                     />
                   </label>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <label className="block space-y-1">
                       <span className="text-xs font-medium text-slate-700">
-                        Primary HD Footage Query (English)
+                        Shot 1 Query (Establishing)
                       </span>
                       <input
                         type="text"
@@ -225,7 +251,7 @@ export function StoryboardEditor({
 
                     <label className="block space-y-1">
                       <span className="text-xs font-medium text-slate-700">
-                        Secondary Cutaway Shot Query
+                        Shot 2 Query (Cutaway)
                       </span>
                       <input
                         type="text"
@@ -235,7 +261,24 @@ export function StoryboardEditor({
                             visual: { ...scene.visual, secondaryShotQuery: e.target.value },
                           })
                         }
-                        placeholder="e.g. close up wind turbine sunset"
+                        placeholder="e.g. close up wind turbine ocean"
+                        className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                      />
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-xs font-medium text-slate-700">
+                        Shot 3 Query (Detail / Closing)
+                      </span>
+                      <input
+                        type="text"
+                        value={scene.visual.tertiaryShotQuery || ''}
+                        onChange={(e) =>
+                          onUpdateScene(scene.id, {
+                            visual: { ...scene.visual, tertiaryShotQuery: e.target.value },
+                          })
+                        }
+                        placeholder="e.g. solar farm golden sunset"
                         className="w-full px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
                       />
                     </label>

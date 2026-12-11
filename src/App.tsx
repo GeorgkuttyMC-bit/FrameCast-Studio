@@ -50,17 +50,17 @@ const INITIAL_STAGES: AgentStageState[] = [
     id: 'storyboard',
     label: '3. Cinematography Director',
     agentGroup: 'Shot List Agent',
-    modelLabel: 'gemini-4-hydrogen',
+    modelLabel: 'gemini-4-hydrogen (Medium Thinking)',
     status: 'idle',
-    detail: 'Directs scene timing, camera motion, color grade, and dual visual queries.',
+    detail: 'Extracts exact real-world subjects & 3 visual shot queries per scene.',
   },
   {
     id: 'visual-assets',
-    label: '4A. Realistic HD Footage Agent',
-    agentGroup: 'Multi-Source Media Scout',
-    modelLabel: 'Wikimedia CC0 Video + NASA + 1600px Photo',
+    label: '4A. AI Visual Curator Agent',
+    agentGroup: 'Exact-Match HD Media Scout',
+    modelLabel: 'gemini-3.5-flash-lite + Wikipedia / Openverse / Wikimedia / NASA',
     status: 'idle',
-    detail: 'Scouts authentic HD videos, NASA imagery, and cutaway shots per scene.',
+    detail: 'Curates 3 verified, on-topic HD shots per scene matching your exact input.',
   },
   {
     id: 'voice-tts',
@@ -371,11 +371,11 @@ export default function App() {
         detail: `Directed ${initialScenes.length} full-screen cinema scenes with dual-shot visual cues.`,
       });
 
-      // Stage 4: 2 Parallel Synthesis Branches — 4A Realistic HD Footage Scout + 4B Voiceover TTS
+      // Stage 4: 2 Parallel Synthesis Branches — 4A AI Visual Curator (3-Shot Exact Match) + 4B Voiceover TTS
       const t4Footage = performance.now();
       updateStage('visual-assets', {
         status: 'running',
-        detail: `Scouting Wikimedia CC0 HD videos, NASA media & 1600px photography for ${initialScenes.length} scenes…`,
+        detail: `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
       });
 
       const t4Voice = performance.now();
@@ -387,23 +387,39 @@ export default function App() {
       const sceneDrafts: StoryboardScene[] = [...initialScenes];
       let hdVideoHits = 0;
       let hdPhotoHits = 0;
-      let dualShotHits = 0;
+      let multiShotHits = 0;
       let footageDone = 0;
+      const usedMediaUrls: string[] = [];
 
       const scoutOneSceneFootage = async (idx: number) => {
         const current = sceneDrafts[idx];
         try {
           const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
+            exactVisualSubject: current.visual.exactVisualSubject || current.title,
             videoSearchQuery: current.visual.videoSearchQuery || current.title,
             secondaryShotQuery: current.visual.secondaryShotQuery || '',
+            tertiaryShotQuery: current.visual.tertiaryShotQuery || '',
             fallbackVideoQuery: current.visual.fallbackVideoQuery || current.visual.headline,
+            shotPrompt: current.visual.shotPrompt || '',
+            narration: current.narration || '',
             sceneTitle: current.title,
             sceneIndex: idx,
+            excludeUrls: usedMediaUrls,
           });
           if (res.bRollMedia) {
             if (res.bRollMedia.mediaKind === 'video') hdVideoHits += 1;
             else if (res.bRollMedia.mediaKind === 'animated-image') hdPhotoHits += 1;
-            if (res.bRollMedia.secondaryImageUrl) dualShotHits += 1;
+            if (res.bRollMedia.secondaryImageUrl || res.bRollMedia.tertiaryImageUrl) {
+              multiShotHits += 1;
+            }
+            for (const u of [
+              res.bRollMedia.videoUrl,
+              res.bRollMedia.imageUrl,
+              res.bRollMedia.secondaryImageUrl,
+              res.bRollMedia.tertiaryImageUrl,
+            ]) {
+              if (u) usedMediaUrls.push(u);
+            }
             sceneDrafts[idx] = {
               ...sceneDrafts[idx],
               visual: {
@@ -431,22 +447,19 @@ export default function App() {
         setScenes([...sceneDrafts]);
         updateStage('visual-assets', {
           status: 'running',
-          detail: `Scouted ${footageDone}/${sceneDrafts.length} scenes (${hdVideoHits} HD videos, ${hdPhotoHits} 1600px stills, ${dualShotHits} cutaway pairs)…`,
+          detail: `AI curated ${footageDone}/${sceneDrafts.length} scenes (${hdVideoHits} HD videos, ${hdPhotoHits} verified HD photo sets, ${multiShotHits} multi-shot cuts)…`,
         });
       };
 
       const footagePromise = (async () => {
-        for (let i = 0; i < sceneDrafts.length; i += 2) {
-          const batch = [scoutOneSceneFootage(i)];
-          if (i + 1 < sceneDrafts.length) {
-            batch.push(scoutOneSceneFootage(i + 1));
-          }
-          await Promise.all(batch);
+        // Sequential curation guarantees zero repeated photos/videos across adjacent scenes while running in parallel with TTS
+        for (let i = 0; i < sceneDrafts.length; i++) {
+          await scoutOneSceneFootage(i);
         }
         updateStage('visual-assets', {
           status: 'done',
           durationMs: performance.now() - t4Footage,
-          detail: `Matched ${hdVideoHits} live HD videos + ${hdPhotoHits} 1600px cinema stills (${dualShotHits} dual-shot cuts).`,
+          detail: `AI verified ${hdVideoHits} HD videos + ${hdPhotoHits} exact-match photography sequences (${multiShotHits} multi-shot scenes).`,
         });
       })();
 
@@ -618,12 +631,31 @@ export default function App() {
     const target = scenes[idx];
     setBRollLoadingSceneId(sceneId);
     try {
+      const excludeUrls = scenes
+        .filter((s) => s.id !== sceneId)
+        .flatMap((s) => [
+          s.visual.bRollMedia?.videoUrl,
+          s.visual.bRollMedia?.imageUrl,
+          s.visual.bRollMedia?.secondaryImageUrl,
+          s.visual.bRollMedia?.tertiaryImageUrl,
+        ])
+        .filter((u): u is string => Boolean(u));
+
+      // Also exclude the current primary shot on re-scout so the user sees a genuinely fresh visual set
+      if (target.visual.bRollMedia?.imageUrl) excludeUrls.push(target.visual.bRollMedia.imageUrl);
+      if (target.visual.bRollMedia?.videoUrl) excludeUrls.push(target.visual.bRollMedia.videoUrl);
+
       const res = await postJson<{ bRollMedia: BRollMediaAsset }>('/api/agents/generate-broll', {
+        exactVisualSubject: target.visual.exactVisualSubject || target.title,
         videoSearchQuery: target.visual.videoSearchQuery || target.title,
         secondaryShotQuery: target.visual.secondaryShotQuery || '',
+        tertiaryShotQuery: target.visual.tertiaryShotQuery || '',
         fallbackVideoQuery: target.visual.fallbackVideoQuery || target.visual.headline,
+        shotPrompt: target.visual.shotPrompt || '',
+        narration: target.narration || '',
         sceneTitle: target.title,
         sceneIndex: idx + Math.floor(Math.random() * 5) + 1,
+        excludeUrls,
       });
       if (res.bRollMedia) {
         setScenes((prev) =>
@@ -721,7 +753,7 @@ export default function App() {
               </p>
             </div>
             <div className="text-xs text-slate-500">
-              Free Stack · Gemini 4 Hydrogen · Gemini 3.8 TTS · Wikimedia & NASA HD · H.264 MP4 Export
+              Free AI Stack · Gemini 4 Hydrogen · Gemini 3.5 Flash Lite · Gemini 3.8 TTS · H.264 MP4
             </div>
           </div>
 

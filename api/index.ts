@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 
 export const PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
-export const FALLBACK_TEXT_MODEL = 'gemini-3.1-flash-lite';
+export const FALLBACK_TEXT_MODEL = 'gemini-3.5-flash-lite';
 export const TTS_LITE_MODEL = 'gemini-3.8-flash-lite-tts';
 export const TTS_EXPRESSIVE_MODEL = 'gemini-3.8-flash-tts';
 
@@ -306,6 +306,91 @@ export function createApiRouter(): Router {
     });
   });
 
+  // Strict allowlisted HTTPS image proxy for Openverse / Flickr / Wikimedia / NASA editorial photos
+  // Ensures every curated realistic photograph renders cleanly into HTML5 Canvas & H.264 MP4 export without CORS errors.
+  const isAllowedProxyImageHost = (hostname: string): boolean => {
+    const h = hostname.toLowerCase();
+    return (
+      h === 'upload.wikimedia.org' ||
+      h === 'thumb.wikimedia.org' ||
+      h === 'images-assets.nasa.gov' ||
+      h === 'live.staticflickr.com' ||
+      h === 'c1.staticflickr.com' ||
+      h === 'c2.staticflickr.com' ||
+      /^farm\d+\.staticflickr\.com$/.test(h) ||
+      h === 'images.rawpixel.com' ||
+      h === 'cdn.stocksnap.io' ||
+      h === 'images.pexels.com' ||
+      h === 'images.unsplash.com'
+    );
+  };
+
+  router.get('/media/proxy', async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      if (!rawUrl || rawUrl.length > 2048) {
+        res.status(400).json({ error: 'Missing or invalid media url.' });
+        return;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).json({ error: 'Malformed media url.' });
+        return;
+      }
+      if (parsed.protocol !== 'https:' || !isAllowedProxyImageHost(parsed.hostname)) {
+        res.status(403).json({ error: 'Media host is not on the public cinema allowlist.' });
+        return;
+      }
+
+      const upstream = await fetch(parsed.toString(), {
+        headers: {
+          'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)',
+          Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(9000),
+      });
+
+      if (!upstream.ok) {
+        res.status(upstream.status).end();
+        return;
+      }
+
+      // Verify final redirected URL is still on the strict allowlist (prevents open-redirect SSRF)
+      try {
+        const finalUrl = new URL(upstream.url || parsed.toString());
+        if (finalUrl.protocol !== 'https:' || !isAllowedProxyImageHost(finalUrl.hostname)) {
+          res.status(403).end();
+          return;
+        }
+      } catch {
+        res.status(403).end();
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.startsWith('image/')) {
+        res.status(415).end();
+        return;
+      }
+
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > 12 * 1024 * 1024) {
+        res.status(413).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', contentType.split(';')[0]);
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(Buffer.from(arr));
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // Stage 1: Content Processing Agent - Extract Text from PDF / DOCX / PPTX / TXT / URL
   router.post('/agents/extract-content', async (req: Request, res: Response) => {
     try {
@@ -590,7 +675,7 @@ ${extractedText.slice(0, 24000)}`,
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Direct this story into exactly ${clampedScenes} sequential full-screen cinematic video scenes backed by REALISTIC HD footage and photography (NO presenter on screen, NO VR interfaces, NO text slides).
+        contents: `Direct this story into exactly ${clampedScenes} sequential full-screen realistic documentary video scenes backed by AUTHENTIC HD footage and real-world photography depicting the EXACT people, places, technologies, products, or events in the user's input (NO presenter on screen, NO VR interfaces, NO generic filler).
 
 Output Language for Voiceover Narration & Minimal Titles: ${langMeta.name} (${langMeta.nativeScriptNote})
 Project Title: ${projectTitle || 'Untitled Film'}
@@ -602,22 +687,24 @@ Preferred Overlay Style: ${preferredOverlayStyle}
 Full Voiceover Script:
 ${presentationScript.slice(0, 12000)}
 
-Cinematography Rules:
+Strict Cinematography & Exact-Visual Rules:
 - Write every scene's title, spoken narration, visual.headline, visual.subheadline, visual.kicker, and visual.captionHighlight strictly in ${langMeta.name}.
-- Keep each scene's narration rhythmic and documentary-grade (${langKey === 'ml' ? '14 to 28' : '18 to 36'} words per scene).
-- CRITICAL: Keep visual.videoSearchQuery, visual.secondaryShotQuery, and visual.fallbackVideoQuery strictly in concrete, real-world ENGLISH photography/video nouns so free HD public-domain video & photo search finds breathtaking realistic scenes!
-  - visual.videoSearchQuery: 2 to 3 vivid real-world English visual nouns for the primary HD footage (e.g., "solar power farm", "wind turbine ocean", "earth orbit space", "kerala houseboat backwaters", "city skyline sunset", "tea plantation hills"). NEVER use abstract words like "efficiency", "strategy", "workflow", or "synergy"!
-  - visual.secondaryShotQuery: a DIFFERENT complementary 2 to 3 word real-world English visual query for the mid-scene montage cut (e.g., "electric train city", "astronaut space station", "tropical waterfall forest").
-  - visual.fallbackVideoQuery: broader 1 to 2 word concrete English visual fallback (e.g., "solar energy", "nature landscape", "city night", "space earth").
-  - visual.shotPrompt: 1-sentence director's cinematography note describing lighting, lens, and motion.
+- Keep each scene's narration vivid and rhythmic (${langKey === 'ml' ? '14 to 28' : '18 to 36'} words per scene).
+- CRITICAL — EXACT CONTENT VISUAL MATCHING (all visual queries MUST be in concrete, real-world ENGLISH):
+  - visual.exactVisualSubject: the EXACT real-world subject, landmark, place, species, technology, or object spoken about in THIS scene (e.g., "Munnar tea plantations Kerala", "Kochi Chinese fishing nets", "photovoltaic solar power farm", "James Webb Space Telescope", "offshore wind turbine ocean", "battery energy storage substation"). Be hyper-specific to the user's input!
+  - visual.videoSearchQuery: 2 to 4 concrete real-world ENGLISH photography/video nouns for Shot 1 (establishing shot) of this exact subject. NEVER use abstract nouns like "innovation", "growth", "efficiency", "future", or "strategy"!
+  - visual.secondaryShotQuery: a DIFFERENT complementary 2 to 4 word concrete ENGLISH visual query for Shot 2 (action/medium cutaway) of the SAME scene topic (e.g., if Shot 1 is "kerala houseboat backwaters", Shot 2 is "palm trees canal alappuzha").
+  - visual.tertiaryShotQuery: a DIFFERENT 2 to 4 word concrete ENGLISH visual query for Shot 3 (close-up/detail or sunset/wide payoff shot) of the SAME scene topic (e.g., "vembanad lake sunset kerala").
+  - visual.fallbackVideoQuery: slightly broader 2-word concrete ENGLISH real-world visual fallback for the exact subject (e.g., "kerala backwaters", "solar panels", "space telescope").
+  - visual.shotPrompt: 1 crisp sentence describing exactly what real-world scene MUST appear on screen to match the narration verbatim.
   - visual.cameraMotion: vary across scenes ('dolly-in', 'pan-right', 'pan-left', 'crane-up', 'orbit-zoom').
   - visual.overlayStyle: use '${preferredOverlayStyle}' primarily (scene 1 may use 'title-card' if appropriate, and 1 scene with a strong stat may use 'metric-callout').
-  - visual.colorGrade: honor '${preferredColorGrade}' (or subtly match the scene's mood from 'cinematic-teal', 'warm-documentary', 'editorial-clean', 'natural-emerald', 'nocturne-gold').
+  - visual.colorGrade: honor '${preferredColorGrade}' (or subtly match the scene's mood).
   - Keep visual.headline short (3 to 6 words in ${langMeta.name}).`,
         config: {
           systemInstruction:
-            `You are an award-winning Documentary Film Director & Cinematographer. Output strict JSON for full-screen realistic AI-directed videos in ${langMeta.name}, using concrete English visual search terms for real HD footage scouting.`,
-          ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+            `You are an award-winning Documentary Film Director & Visual Researcher. Output strict JSON for full-screen realistic videos in ${langMeta.name}. Every scene's visual queries MUST pinpoint the exact real-world places, objects, people, or phenomena in the source content so zero off-topic footage is ever shown.`,
+          ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }),
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -656,8 +743,10 @@ Cinematography Rules:
                         headline: { type: Type.STRING },
                         subheadline: { type: Type.STRING },
                         accentHex: { type: Type.STRING },
+                        exactVisualSubject: { type: Type.STRING },
                         videoSearchQuery: { type: Type.STRING },
                         secondaryShotQuery: { type: Type.STRING },
+                        tertiaryShotQuery: { type: Type.STRING },
                         fallbackVideoQuery: { type: Type.STRING },
                         shotPrompt: { type: Type.STRING },
                         cameraMotion: {
@@ -695,8 +784,10 @@ Cinematography Rules:
                         'headline',
                         'subheadline',
                         'accentHex',
+                        'exactVisualSubject',
                         'videoSearchQuery',
                         'secondaryShotQuery',
+                        'tertiaryShotQuery',
                         'fallbackVideoQuery',
                         'shotPrompt',
                         'cameraMotion',
@@ -735,23 +826,34 @@ Cinematography Rules:
     }
   });
 
-  // Stage 4A: Realistic HD Video & Photography Scout Agent
-  // Searches free public-domain HD sources: Wikimedia Commons CC0 Videos, NASA HD Media Library,
-  // and Wikimedia High-Res Editorial Photography (with secondary montage cut shot!).
+  // Stage 4A: AI Visual Curator & Multi-Source Realistic HD Media Agent
+  // Gathers real HD videos & photography across Wikipedia Exact-Entity, Openverse CC0/CC-BY,
+  // Wikimedia Commons (relevance-ranked), and NASA HD Media, then uses free Gemini 3.5 Flash Lite /
+  // Gemini 4 Hydrogen to rank & curate 3 exact-match shots per scene depicting the user's exact input!
   router.post('/agents/generate-broll', async (req: Request, res: Response) => {
     try {
       const {
         videoSearchQuery = '',
         secondaryShotQuery = '',
+        tertiaryShotQuery = '',
         fallbackVideoQuery = '',
+        exactVisualSubject = '',
+        shotPrompt = '',
+        narration = '',
         sceneTitle = 'Cinematic Footage',
         sceneIndex = 0,
+        excludeUrls = [],
       }: {
         videoSearchQuery?: string;
         secondaryShotQuery?: string;
+        tertiaryShotQuery?: string;
         fallbackVideoQuery?: string;
+        exactVisualSubject?: string;
+        shotPrompt?: string;
+        narration?: string;
         sceneTitle?: string;
         sceneIndex?: number;
+        excludeUrls?: string[];
       } = req.body ?? {};
 
       const sanitizeQuery = (raw: string) =>
@@ -759,59 +861,226 @@ Cinematography Rules:
           .replace(/[^a-zA-Z0-9\s-]/g, ' ')
           .replace(/\s+/g, ' ')
           .trim()
-          .slice(0, 60);
+          .slice(0, 72);
 
-      const primaryQueries = [
-        sanitizeQuery(videoSearchQuery),
-        sanitizeQuery(fallbackVideoQuery),
-        sanitizeQuery(sceneTitle),
-      ].filter((q) => q.length > 1);
+      const stripHtml = (raw?: string) =>
+        String(raw || '')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 160);
 
-      const secondaryQueries = [
-        sanitizeQuery(secondaryShotQuery),
-        sanitizeQuery(fallbackVideoQuery),
-        sanitizeQuery(videoSearchQuery),
-      ].filter((q) => q.length > 1);
+      const excludeSet = new Set(
+        Array.isArray(excludeUrls)
+          ? excludeUrls.filter((u): u is string => typeof u === 'string' && u.length > 0)
+          : []
+      );
 
-      const isAllowedMediaUrl = (u?: string): u is string =>
-        typeof u === 'string' &&
-        (u.startsWith('https://upload.wikimedia.org/') ||
-          u.startsWith('https://thumb.wikimedia.org/') ||
-          u.startsWith('https://images-assets.nasa.gov/'));
+      const qExact = sanitizeQuery(exactVisualSubject);
+      const qPrimary = sanitizeQuery(videoSearchQuery) || qExact || sanitizeQuery(sceneTitle);
+      const qSecondary = sanitizeQuery(secondaryShotQuery) || qExact || qPrimary;
+      const qTertiary = sanitizeQuery(tertiaryShotQuery) || sanitizeQuery(fallbackVideoQuery) || qPrimary;
+      const qFallback = sanitizeQuery(fallbackVideoQuery) || qPrimary;
+
+      const isDirectCorsHost = (u: string): boolean =>
+        u.startsWith('https://upload.wikimedia.org/') ||
+        u.startsWith('https://thumb.wikimedia.org/') ||
+        u.startsWith('https://images-assets.nasa.gov/');
+
+      const toClientImageUrl = (rawUrl: string): string | null => {
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol !== 'https:') return null;
+          if (isDirectCorsHost(rawUrl)) return rawUrl;
+          if (isAllowedProxyImageHost(parsed.hostname)) {
+            return `/api/media/proxy?url=${encodeURIComponent(rawUrl)}`;
+          }
+          return null;
+        } catch {
+          return null;
+        }
+      };
 
       const isNonPhotoTitle = (title: string): boolean =>
-        /\b(logo|icon|map|diagram|chart|flag|coat of arms|emblem|seal|signature|poster|stamp|svg|graph|plan|blueprint|schematic|screenshot)\b/i.test(
+        /\b(logo|icon|map|diagram|chart|flag|coat of arms|emblem|seal|signature|poster|stamp|svg|graph|plan|blueprint|schematic|screenshot|book cover|front page|newspaper|document|manuscript|certificate|vector|clipart|cartoon|illustration|drawing|sketch|infographic)\b/i.test(
           title
         );
 
-      const searchWikiVideos = async (q: string) => {
-        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+      interface MediaCandidate {
+        id: string;
+        kind: 'video' | 'photo';
+        videoUrl?: string;
+        imageUrl?: string;
+        posterUrl?: string;
+        canonicalUrl: string;
+        title: string;
+        description: string;
+        sourceLabel: string;
+        queryUsed: string;
+        width: number;
+        height: number;
+      }
+
+      const seenCanonical = new Set<string>();
+      const candidates: MediaCandidate[] = [];
+
+      const pushCandidate = (c: Omit<MediaCandidate, 'id'>) => {
+        if (!c.canonicalUrl || seenCanonical.has(c.canonicalUrl) || excludeSet.has(c.canonicalUrl)) {
+          return;
+        }
+        if (c.imageUrl && excludeSet.has(c.imageUrl)) return;
+        if (c.videoUrl && excludeSet.has(c.videoUrl)) return;
+        seenCanonical.add(c.canonicalUrl);
+        candidates.push({ ...c, id: `c${candidates.length + 1}` });
+      };
+
+      // 1. Wikipedia Exact-Entity High-Res Lead Photography (locks directly onto exact places, objects, tech, people)
+      const searchWikipediaHeroPhotos = async (q: string) => {
+        if (!q || q.length < 2) return;
+        const apiUrl = new URL('https://en.wikipedia.org/w/api.php');
         apiUrl.searchParams.set('action', 'query');
         apiUrl.searchParams.set('generator', 'search');
-        apiUrl.searchParams.set('gsrnamespace', '6');
-        apiUrl.searchParams.set('gsrsearch', `filetype:video ${q}`);
-        apiUrl.searchParams.set('gsrlimit', '8');
-        apiUrl.searchParams.set('prop', 'videoinfo');
-        apiUrl.searchParams.set('viprop', 'url|mime|size|derivatives|thumburl');
-        apiUrl.searchParams.set('iiurlwidth', '1280');
+        apiUrl.searchParams.set('gsrsearch', q);
+        apiUrl.searchParams.set('gsrlimit', '6');
+        apiUrl.searchParams.set('prop', 'pageimages|extracts');
+        apiUrl.searchParams.set('exintro', '1');
+        apiUrl.searchParams.set('exsentences', '1');
+        apiUrl.searchParams.set('explaintext', '1');
+        apiUrl.searchParams.set('piprop', 'thumbnail');
+        apiUrl.searchParams.set('pithumbsize', '1600');
         apiUrl.searchParams.set('format', 'json');
 
         const r = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': 'FrameCastStudio/2.0 (https://framecast.studio)' },
-          signal: AbortSignal.timeout(7000),
+          headers: { 'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(5500),
         });
-        if (!r.ok) return null;
+        if (!r.ok) return;
         const json = (await r.json()) as {
           query?: {
             pages?: Record<
               string,
               {
+                index?: number;
+                title?: string;
+                extract?: string;
+                thumbnail?: { source?: string; width?: number; height?: number };
+              }
+            >;
+          };
+        };
+
+        const pages = Object.values(json.query?.pages || {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99)
+        );
+
+        for (const page of pages) {
+          const thumb = page.thumbnail;
+          if (!thumb?.source) continue;
+          const fileNamePart = thumb.source.split('/').pop() || '';
+          if (isNonPhotoTitle(fileNamePart) || /\.svg(\.png)?$/i.test(fileNamePart)) continue;
+          if ((thumb.width || 0) < 640 || (thumb.height || 0) < 400) continue;
+          const clientUrl = toClientImageUrl(thumb.source);
+          if (!clientUrl) continue;
+          pushCandidate({
+            kind: 'photo',
+            imageUrl: clientUrl,
+            canonicalUrl: thumb.source,
+            title: (page.title || q).slice(0, 80),
+            description: stripHtml(page.extract) || page.title || q,
+            sourceLabel: 'Wikipedia Verified Photography',
+            queryUsed: q,
+            width: thumb.width || 1600,
+            height: thumb.height || 900,
+          });
+        }
+      };
+
+      // 2. Openverse Free CC0/CC-BY Real-World Photography (Flickr, Wikimedia, Rawpixel, StockSnap)
+      const searchOpenversePhotos = async (q: string, limit = 6) => {
+        if (!q || q.length < 2) return;
+        const apiUrl = new URL('https://api.openverse.org/v1/images/');
+        apiUrl.searchParams.set('q', q);
+        apiUrl.searchParams.set('page_size', String(limit));
+        apiUrl.searchParams.set('mature', 'false');
+        apiUrl.searchParams.set('category', 'photograph');
+
+        const r = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(5500),
+        });
+        if (!r.ok) return;
+        const json = (await r.json()) as {
+          results?: Array<{
+            title?: string;
+            url?: string;
+            width?: number;
+            height?: number;
+            source?: string;
+            tags?: Array<{ name?: string }>;
+          }>;
+        };
+
+        for (const item of json.results || []) {
+          if (!item.url || (item.width || 0) < 800 || (item.height || 0) < 500) continue;
+          const rawTitle = item.title || q;
+          if (isNonPhotoTitle(rawTitle)) continue;
+          const clientUrl = toClientImageUrl(item.url);
+          if (!clientUrl) continue;
+          const tagSummary = (item.tags || [])
+            .slice(0, 6)
+            .map((t) => t.name)
+            .filter(Boolean)
+            .join(', ');
+          pushCandidate({
+            kind: 'photo',
+            imageUrl: clientUrl,
+            canonicalUrl: item.url,
+            title: rawTitle.slice(0, 80),
+            description: tagSummary ? `${rawTitle} (${tagSummary})`.slice(0, 160) : rawTitle.slice(0, 160),
+            sourceLabel:
+              item.source === 'flickr'
+                ? 'Openverse CC Editorial Photo'
+                : 'Openverse HD Photography',
+            queryUsed: q,
+            width: item.width || 1280,
+            height: item.height || 800,
+          });
+        }
+      };
+
+      // 3. Wikimedia Commons Relevance-Ranked HD Videos
+      const searchWikiVideos = async (q: string) => {
+        if (!q || q.length < 2) return;
+        const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+        apiUrl.searchParams.set('action', 'query');
+        apiUrl.searchParams.set('generator', 'search');
+        apiUrl.searchParams.set('gsrnamespace', '6');
+        apiUrl.searchParams.set('gsrsearch', `filetype:video ${q}`);
+        apiUrl.searchParams.set('gsrsort', 'relevance');
+        apiUrl.searchParams.set('gsrlimit', '6');
+        apiUrl.searchParams.set('prop', 'videoinfo');
+        apiUrl.searchParams.set('viprop', 'url|mime|size|derivatives|thumburl|extmetadata');
+        apiUrl.searchParams.set('iiurlwidth', '1280');
+        apiUrl.searchParams.set('format', 'json');
+
+        const r = await fetch(apiUrl.toString(), {
+          headers: { 'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(6500),
+        });
+        if (!r.ok) return;
+        const json = (await r.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                index?: number;
                 title?: string;
                 videoinfo?: Array<{
                   url?: string;
                   mime?: string;
                   size?: number;
                   thumburl?: string;
+                  extmetadata?: { ImageDescription?: { value?: string } };
                   derivatives?: Array<{ src?: string; type?: string; shortside?: number }>;
                 }>;
               }
@@ -819,12 +1088,12 @@ Cinematography Rules:
           };
         };
 
-        const pages = Object.values(json.query?.pages || {});
-        if (pages.length === 0) return null;
+        const pages = Object.values(json.query?.pages || {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99)
+        );
 
-        for (let offset = 0; offset < pages.length; offset++) {
-          const page = pages[(offset + Number(sceneIndex || 0)) % pages.length];
-          const rawTitle = page.title || sceneTitle;
+        for (const page of pages) {
+          const rawTitle = page.title || '';
           if (isNonPhotoTitle(rawTitle)) continue;
           const info = page.videoinfo?.[0];
           if (!info) continue;
@@ -833,111 +1102,87 @@ Cinematography Rules:
           const pickDeriv =
             derivs.find(
               (d) =>
-                isAllowedMediaUrl(d.src) &&
+                typeof d.src === 'string' &&
+                isDirectCorsHost(d.src) &&
                 d.src.includes('.720p.') &&
                 (d.type?.includes('webm') || d.type?.includes('mp4'))
             ) ||
             derivs.find(
               (d) =>
-                isAllowedMediaUrl(d.src) &&
+                typeof d.src === 'string' &&
+                isDirectCorsHost(d.src) &&
                 d.src.includes('.1080p.') &&
                 (d.type?.includes('webm') || d.type?.includes('mp4'))
             ) ||
             derivs.find(
               (d) =>
-                isAllowedMediaUrl(d.src) &&
+                typeof d.src === 'string' &&
+                isDirectCorsHost(d.src) &&
                 d.src.includes('.480p.') &&
                 (d.type?.includes('webm') || d.type?.includes('mp4'))
-            ) ||
-            derivs.find(
-              (d) =>
-                isAllowedMediaUrl(d.src) &&
-                (d.type?.includes('vp9') || d.type?.includes('webm'))
             );
 
           const rawVideo =
-            isAllowedMediaUrl(info.url) &&
+            typeof info.url === 'string' &&
+            isDirectCorsHost(info.url) &&
             (info.mime === 'video/webm' || info.mime === 'video/mp4') &&
-            (info.size || 0) < 32_000_000
+            (info.size || 0) < 28_000_000
               ? info.url.split('?')[0]
               : undefined;
 
           const videoUrl = pickDeriv?.src || rawVideo;
-          if (videoUrl && isAllowedMediaUrl(videoUrl)) {
-            const cleanTitle = rawTitle
-              .replace(/^File:/i, '')
-              .replace(/\.[^.]+$/, '')
-              .replace(/_/g, ' ')
-              .slice(0, 72);
-            return {
-              mediaKind: 'video' as const,
-              videoUrl,
-              posterUrl: isAllowedMediaUrl(info.thumburl) ? info.thumburl : undefined,
-              title: cleanTitle,
-              sourceLabel: 'Wikimedia CC0 HD Video',
-              searchQueryUsed: q,
-            };
-          }
+          if (!videoUrl || !isDirectCorsHost(videoUrl)) continue;
+
+          const cleanTitle = rawTitle
+            .replace(/^File:/i, '')
+            .replace(/\.[^.]+$/, '')
+            .replace(/_/g, ' ')
+            .slice(0, 80);
+          const desc = stripHtml(info.extmetadata?.ImageDescription?.value) || cleanTitle;
+          pushCandidate({
+            kind: 'video',
+            videoUrl,
+            posterUrl:
+              typeof info.thumburl === 'string' && isDirectCorsHost(info.thumburl)
+                ? info.thumburl
+                : undefined,
+            canonicalUrl: videoUrl,
+            title: cleanTitle,
+            description: desc,
+            sourceLabel: 'Wikimedia CC0 HD Video',
+            queryUsed: q,
+            width: 1280,
+            height: 720,
+          });
         }
-        return null;
       };
 
-      const searchNasaPhoto = async (q: string) => {
-        const apiUrl = new URL('https://images-api.nasa.gov/search');
-        apiUrl.searchParams.set('q', q);
-        apiUrl.searchParams.set('media_type', 'image');
-        const r = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': 'FrameCastStudio/2.0' },
-          signal: AbortSignal.timeout(5500),
-        });
-        if (!r.ok) return null;
-        const json = (await r.json()) as {
-          collection?: {
-            items?: Array<{
-              data?: Array<{ title?: string }>;
-              links?: Array<{ href?: string; rel?: string }>;
-            }>;
-          };
-        };
-        const items = json.collection?.items || [];
-        for (let offset = 0; offset < Math.min(items.length, 6); offset++) {
-          const item = items[(offset + Number(sceneIndex || 0)) % items.length];
-          const href = item.links?.find((l) => l.rel === 'preview')?.href;
-          if (href && isAllowedMediaUrl(href)) {
-            return {
-              mediaKind: 'animated-image' as const,
-              imageUrl: href,
-              title: (item.data?.[0]?.title || sceneTitle).slice(0, 72),
-              sourceLabel: 'NASA Public Domain Cinema',
-              searchQueryUsed: q,
-            };
-          }
-        }
-        return null;
-      };
-
-      const searchWikiPhotos = async (q: string, skipUrl?: string) => {
+      // 4. Wikimedia Commons Relevance-Ranked 1600px Editorial Photography
+      const searchWikiPhotos = async (q: string) => {
+        if (!q || q.length < 2) return;
         const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
         apiUrl.searchParams.set('action', 'query');
         apiUrl.searchParams.set('generator', 'search');
         apiUrl.searchParams.set('gsrnamespace', '6');
         apiUrl.searchParams.set('gsrsearch', `filetype:bitmap ${q}`);
-        apiUrl.searchParams.set('gsrlimit', '10');
+        apiUrl.searchParams.set('gsrsort', 'relevance');
+        apiUrl.searchParams.set('gsrlimit', '8');
         apiUrl.searchParams.set('prop', 'imageinfo');
-        apiUrl.searchParams.set('iiprop', 'url|mime|size|dimensions');
+        apiUrl.searchParams.set('iiprop', 'url|mime|dimensions|extmetadata');
         apiUrl.searchParams.set('iiurlwidth', '1600');
         apiUrl.searchParams.set('format', 'json');
 
         const r = await fetch(apiUrl.toString(), {
-          headers: { 'User-Agent': 'FrameCastStudio/2.0 (https://framecast.studio)' },
-          signal: AbortSignal.timeout(6500),
+          headers: { 'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)' },
+          signal: AbortSignal.timeout(5500),
         });
-        if (!r.ok) return null;
+        if (!r.ok) return;
         const json = (await r.json()) as {
           query?: {
             pages?: Record<
               string,
               {
+                index?: number;
                 title?: string;
                 imageinfo?: Array<{
                   thumburl?: string;
@@ -945,126 +1190,304 @@ Cinematography Rules:
                   mime?: string;
                   width?: number;
                   height?: number;
+                  extmetadata?: { ImageDescription?: { value?: string } };
                 }>;
               }
             >;
           };
         };
 
-        const pages = Object.values(json.query?.pages || {});
-        for (let offset = 0; offset < pages.length; offset++) {
-          const page = pages[(offset + Number(sceneIndex || 0)) % pages.length];
-          const rawTitle = page.title || sceneTitle;
+        const pages = Object.values(json.query?.pages || {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99)
+        );
+
+        for (const page of pages) {
+          const rawTitle = page.title || '';
           if (isNonPhotoTitle(rawTitle)) continue;
           const info = page.imageinfo?.[0];
           if (!info) continue;
           const imgUrl = info.thumburl || info.url;
-          const minW = info.width || 900;
           if (
-            imgUrl &&
-            imgUrl !== skipUrl &&
-            minW >= 720 &&
-            isAllowedMediaUrl(imgUrl) &&
-            (info.mime === 'image/jpeg' || info.mime === 'image/webp' || info.mime === 'image/png')
+            !imgUrl ||
+            (info.width || 900) < 760 ||
+            (info.height || 500) < 480 ||
+            !isDirectCorsHost(imgUrl) ||
+            !(info.mime === 'image/jpeg' || info.mime === 'image/webp' || info.mime === 'image/png')
           ) {
-            const cleanTitle = rawTitle
-              .replace(/^File:/i, '')
-              .replace(/\.[^.]+$/, '')
-              .replace(/_/g, ' ')
-              .slice(0, 72);
-            return {
-              mediaKind: 'animated-image' as const,
-              imageUrl: imgUrl,
-              title: cleanTitle,
-              sourceLabel: 'Wikimedia HD Photography',
-              searchQueryUsed: q,
-            };
+            continue;
           }
+          const cleanTitle = rawTitle
+            .replace(/^File:/i, '')
+            .replace(/\.[^.]+$/, '')
+            .replace(/_/g, ' ')
+            .slice(0, 80);
+          const desc = stripHtml(info.extmetadata?.ImageDescription?.value) || cleanTitle;
+          pushCandidate({
+            kind: 'photo',
+            imageUrl: imgUrl,
+            canonicalUrl: imgUrl,
+            title: cleanTitle,
+            description: desc,
+            sourceLabel: 'Wikimedia HD Photography',
+            queryUsed: q,
+            width: info.width || 1600,
+            height: info.height || 1000,
+          });
         }
-        return null;
       };
 
-      // Step 1: Scout Primary Realistic HD Video (Wikimedia CC0 Video)
-      let primaryResult: {
-        mediaKind: 'video' | 'animated-image' | 'procedural';
-        videoUrl?: string;
-        imageUrl?: string;
-        secondaryImageUrl?: string;
-        posterUrl?: string;
-        title: string;
-        sourceLabel: string;
-        searchQueryUsed: string;
-      } | null = null;
+      // 5. NASA Public Domain HD Videos & Photography (for space/earth/science/climate/aviation)
+      const shouldQueryNasa =
+        /\b(space|earth|orbit|planet|satellite|mars|moon|lunar|solar|sun|galaxy|telescope|astronaut|rocket|nasa|atmosphere|ocean|climate|hurricane|glacier|volcano|aviation|iss)\b/i.test(
+          `${qExact} ${qPrimary} ${qSecondary} ${sceneTitle} ${narration}`
+        );
 
-      for (const q of primaryQueries) {
-        try {
-          const foundVideo = await searchWikiVideos(q);
-          if (foundVideo) {
-            primaryResult = foundVideo;
-            break;
-          }
-        } catch {
-          // Try next query
+      const searchNasaMedia = async (q: string) => {
+        if (!shouldQueryNasa || !q) return;
+        const [vidRes, imgRes] = await Promise.allSettled([
+          fetch(
+            `https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=video&page_size=4`,
+            { headers: { 'User-Agent': 'FrameCastStudio/3.0' }, signal: AbortSignal.timeout(5000) }
+          ),
+          fetch(
+            `https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=image&page_size=4`,
+            { headers: { 'User-Agent': 'FrameCastStudio/3.0' }, signal: AbortSignal.timeout(5000) }
+          ),
+        ]);
+
+        if (vidRes.status === 'fulfilled' && vidRes.value.ok) {
+          const json = (await vidRes.value.json()) as {
+            collection?: {
+              items?: Array<{
+                href?: string;
+                data?: Array<{ title?: string; description?: string }>;
+                links?: Array<{ href?: string; rel?: string }>;
+              }>;
+            };
+          };
+          const items = (json.collection?.items || []).slice(0, 2);
+          await Promise.allSettled(
+            items.map(async (item) => {
+              if (!item.href) return;
+              const colResp = await fetch(item.href, { signal: AbortSignal.timeout(3500) });
+              if (!colResp.ok) return;
+              const files = (await colResp.json()) as string[];
+              const mp4 =
+                files.find((f) => /~medium\.mp4$/i.test(f) && isDirectCorsHost(f)) ||
+                files.find((f) => /~mobile\.mp4$/i.test(f) && isDirectCorsHost(f)) ||
+                files.find((f) => /\.mp4$/i.test(f) && isDirectCorsHost(f));
+              if (!mp4) return;
+              const poster = item.links?.find((l) => l.rel === 'preview')?.href;
+              pushCandidate({
+                kind: 'video',
+                videoUrl: mp4.replace(/^http:\/\//, 'https://'),
+                posterUrl: poster && isDirectCorsHost(poster) ? poster : undefined,
+                canonicalUrl: mp4,
+                title: (item.data?.[0]?.title || q).slice(0, 80),
+                description: stripHtml(item.data?.[0]?.description) || q,
+                sourceLabel: 'NASA Public Domain HD Video',
+                queryUsed: q,
+                width: 1280,
+                height: 720,
+              });
+            })
+          );
         }
+
+        if (imgRes.status === 'fulfilled' && imgRes.value.ok) {
+          const json = (await imgRes.value.json()) as {
+            collection?: {
+              items?: Array<{
+                data?: Array<{ title?: string; description?: string }>;
+                links?: Array<{ href?: string; rel?: string }>;
+              }>;
+            };
+          };
+          for (const item of (json.collection?.items || []).slice(0, 4)) {
+            const href = item.links?.find((l) => l.rel === 'preview')?.href;
+            if (!href || !isDirectCorsHost(href)) continue;
+            pushCandidate({
+              kind: 'photo',
+              imageUrl: href,
+              canonicalUrl: href,
+              title: (item.data?.[0]?.title || q).slice(0, 80),
+              description: stripHtml(item.data?.[0]?.description) || q,
+              sourceLabel: 'NASA Public Domain Imagery',
+              queryUsed: q,
+              width: 1280,
+              height: 800,
+            });
+          }
+        }
+      };
+
+      // Run multi-source searches in parallel across the scene's exact subject & 3 shot queries
+      await Promise.allSettled([
+        searchWikipediaHeroPhotos(qExact || qPrimary),
+        searchOpenversePhotos(qPrimary, 6),
+        searchWikiPhotos(qPrimary),
+        searchWikiVideos(qPrimary),
+        searchNasaMedia(qPrimary),
+        qSecondary !== qPrimary ? searchOpenversePhotos(qSecondary, 4) : Promise.resolve(),
+        qSecondary !== qPrimary ? searchWikiPhotos(qSecondary) : Promise.resolve(),
+        qTertiary !== qPrimary && qTertiary !== qSecondary
+          ? searchWikiPhotos(qTertiary)
+          : Promise.resolve(),
+      ]);
+
+      // Broad fallback expansion only if specific queries returned fewer than 3 candidates
+      if (candidates.length < 3 && qFallback && qFallback !== qPrimary) {
+        await Promise.allSettled([
+          searchOpenversePhotos(qFallback, 5),
+          searchWikiPhotos(qFallback),
+          searchWikipediaHeroPhotos(qFallback),
+        ]);
       }
 
-      // Step 2: If no live video matched, scout High-Res Realistic Photography (Wikimedia 1600px -> NASA)
-      if (!primaryResult) {
-        for (const q of primaryQueries) {
-          try {
-            const foundPhoto = await searchWikiPhotos(q);
-            if (foundPhoto) {
-              primaryResult = foundPhoto;
-              break;
-            }
-          } catch {
-            // Try next
-          }
-        }
-      }
-
-      if (!primaryResult && primaryQueries[0]) {
-        try {
-          const nasaPhoto = await searchNasaPhoto(primaryQueries[0]);
-          if (nasaPhoto) {
-            primaryResult = nasaPhoto;
-          }
-        } catch {
-          // Safe fallback
-        }
-      }
-
-      // Step 3: Scout a complementary Secondary Shot (for smooth documentary mid-scene montage crossfades!)
-      let secondaryImageUrl: string | undefined;
-      for (const sq of secondaryQueries) {
-        try {
-          const secPhoto = await searchWikiPhotos(sq, primaryResult?.imageUrl);
-          if (secPhoto?.imageUrl) {
-            secondaryImageUrl = secPhoto.imageUrl;
-            break;
-          }
-        } catch {
-          // Continue
-        }
-      }
-
-      if (primaryResult) {
+      if (candidates.length === 0) {
         res.json({
           bRollMedia: {
-            ...primaryResult,
-            secondaryImageUrl,
+            mediaKind: 'procedural',
+            title: sceneTitle,
+            sourceLabel: 'Cinematic Motion Engine',
+            searchQueryUsed: qPrimary || sceneTitle,
+            aiVerified: false,
           },
         });
         return;
       }
 
+      // Stage 4A-2: Free AI Visual Curator (gemini-3.5-flash-lite / gemini-4-hydrogen)
+      // Semantically verifies and selects the EXACT 3 most authentic, on-topic shots for this scene's narration!
+      let primaryPick: MediaCandidate | undefined;
+      let secondaryPick: MediaCandidate | undefined;
+      let tertiaryPick: MediaCandidate | undefined;
+      let relevanceNote = '';
+      let aiVerified = false;
+
+      try {
+        const pool = candidates.slice(0, 20);
+        const candidateLines = pool
+          .map(
+            (c) =>
+              `${c.id} | [${c.kind.toUpperCase()}] | ${c.sourceLabel} | ${c.width}x${c.height} | Title: "${c.title}" | Desc: "${c.description}"`
+          )
+          .join('\n');
+
+        const ai = getAiClient();
+        const curatorPrompt = `You are a Documentary Picture Editor selecting the EXACT visuals for one video scene.
+
+Scene Title: ${sceneTitle}
+Exact Visual Subject: ${exactVisualSubject || qPrimary}
+Director Shot Prompt: ${shotPrompt || qPrimary}
+Exact Scene Narration: "${narration || sceneTitle}"
+
+Candidate Real-World Media Pool:
+${candidateLines}
+
+Strict Selection Rules:
+1. ACCURACY FIRST: Select ONLY candidates that truly show the exact subject, place, object, or activity described in the narration & exact visual subject.
+2. NEVER pick an off-topic video just because it is a video! Only pick a [VIDEO] for primaryId if that video genuinely depicts the exact scene subject. If a [PHOTO] is a much more exact visual match than a loosely related video, pick the [PHOTO] as primaryId!
+3. Choose 3 DIFFERENT candidate IDs when available:
+   - primaryId: Best establishing shot (HD video if exact match, otherwise crispest high-res photo of the exact subject).
+   - secondaryId: Best complementary 2nd [PHOTO] (different angle or second concept in the narration; must be a [PHOTO] and different from primaryId, or empty string if none relevant).
+   - tertiaryId: Best 3rd [PHOTO] cutaway/detail shot (must be a [PHOTO] and different from primaryId & secondaryId, or empty string if none relevant).
+4. Write a concise 1-sentence relevanceNote explaining how the chosen visuals match the scene content.`;
+
+        let curatorText = '';
+        for (const model of [FALLBACK_TEXT_MODEL, PRIMARY_TEXT_MODEL]) {
+          try {
+            const resp = await ai.models.generateContent({
+              model,
+              contents: curatorPrompt,
+              config: {
+                ...(model === PRIMARY_TEXT_MODEL
+                  ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                  : {}),
+                responseMimeType: 'application/json',
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    primaryId: { type: Type.STRING },
+                    secondaryId: { type: Type.STRING },
+                    tertiaryId: { type: Type.STRING },
+                    relevanceNote: { type: Type.STRING },
+                  },
+                  required: ['primaryId', 'secondaryId', 'tertiaryId', 'relevanceNote'],
+                },
+              },
+            });
+            curatorText = (resp.text ?? '').trim();
+            if (curatorText) break;
+          } catch {
+            // Try fallback free model
+          }
+        }
+
+        if (curatorText) {
+          const picked = JSON.parse(curatorText) as {
+            primaryId?: string;
+            secondaryId?: string;
+            tertiaryId?: string;
+            relevanceNote?: string;
+          };
+          const byId = new Map(pool.map((c) => [c.id, c]));
+          primaryPick = picked.primaryId ? byId.get(picked.primaryId) : undefined;
+          const sec = picked.secondaryId ? byId.get(picked.secondaryId) : undefined;
+          const tert = picked.tertiaryId ? byId.get(picked.tertiaryId) : undefined;
+
+          if (sec && sec.id !== primaryPick?.id && sec.imageUrl) {
+            secondaryPick = sec;
+          }
+          if (
+            tert &&
+            tert.id !== primaryPick?.id &&
+            tert.id !== secondaryPick?.id &&
+            tert.imageUrl
+          ) {
+            tertiaryPick = tert;
+          }
+          relevanceNote = (picked.relevanceNote || '').trim().slice(0, 180);
+          aiVerified = Boolean(primaryPick);
+        }
+      } catch {
+        // Fall through to relevance-ordered top candidates if curator call fails transiently
+      }
+
+      // Deterministic relevance-ordered fallback if AI curator didn't select
+      if (!primaryPick) {
+        const photoPool = candidates.filter((c) => c.kind === 'photo' && c.imageUrl);
+        primaryPick = photoPool[sceneIndex % Math.max(1, photoPool.length)] || candidates[0];
+      }
+      if (!secondaryPick) {
+        secondaryPick = candidates.find(
+          (c) => c.kind === 'photo' && c.imageUrl && c.id !== primaryPick?.id
+        );
+      }
+      if (!tertiaryPick) {
+        tertiaryPick = candidates.find(
+          (c) =>
+            c.kind === 'photo' &&
+            c.imageUrl &&
+            c.id !== primaryPick?.id &&
+            c.id !== secondaryPick?.id
+        );
+      }
+
+      const isVideo = primaryPick.kind === 'video' && Boolean(primaryPick.videoUrl);
       res.json({
         bRollMedia: {
-          mediaKind: 'procedural',
-          title: sceneTitle,
-          sourceLabel: 'Cinematic Motion Engine',
-          searchQueryUsed: primaryQueries[0] || sceneTitle,
-          secondaryImageUrl,
+          mediaKind: isVideo ? 'video' : 'animated-image',
+          videoUrl: isVideo ? primaryPick.videoUrl : undefined,
+          imageUrl: isVideo ? primaryPick.posterUrl || secondaryPick?.imageUrl : primaryPick.imageUrl,
+          posterUrl: primaryPick.posterUrl || primaryPick.imageUrl,
+          secondaryImageUrl: secondaryPick?.imageUrl,
+          tertiaryImageUrl: tertiaryPick?.imageUrl,
+          title: primaryPick.title,
+          sourceLabel: aiVerified ? `AI-Curated · ${primaryPick.sourceLabel}` : primaryPick.sourceLabel,
+          searchQueryUsed: primaryPick.queryUsed,
+          relevanceNote: relevanceNote || `Matched to "${exactVisualSubject || qPrimary}"`,
+          aiVerified,
         },
       });
     } catch (err) {

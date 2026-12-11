@@ -44,6 +44,7 @@ export function VideoMonitor({
   const bRollVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const bRollImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const secondaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const tertiaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -66,9 +67,14 @@ export function VideoMonitor({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        videoSearchQuery: 'solar farm aerial landscape',
-        secondaryShotQuery: 'wind turbines ocean sunset',
-        fallbackVideoQuery: 'renewable energy nature landscape',
+        exactVisualSubject: 'photovoltaic solar power farm and offshore wind turbines',
+        videoSearchQuery: 'solar power farm aerial panels',
+        secondaryShotQuery: 'offshore wind turbines ocean',
+        tertiaryShotQuery: 'solar panels sunset energy',
+        fallbackVideoQuery: 'solar panels wind turbine',
+        shotPrompt: 'Wide sunny shot of modern solar farm arrays cutting to offshore wind turbines over the ocean.',
+        narration:
+          'Across sunlit plains and coastal horizons, modern renewable technology is transforming how cities power everyday life.',
         sceneTitle: 'Clean Energy Transformation',
         sceneIndex: 0,
       }),
@@ -146,6 +152,9 @@ export function VideoMonitor({
     for (const id of secondaryImagesRef.current.keys()) {
       if (!validIds.has(id)) secondaryImagesRef.current.delete(id);
     }
+    for (const id of tertiaryImagesRef.current.keys()) {
+      if (!validIds.has(id)) tertiaryImagesRef.current.delete(id);
+    }
 
     for (const sc of effectiveScenes) {
       const bRoll = sc.visual.bRollMedia;
@@ -199,6 +208,17 @@ export function VideoMonitor({
           img2.crossOrigin = 'anonymous';
           img2.src = bRoll.secondaryImageUrl;
           secondaryImagesRef.current.set(sc.id, img2);
+        }
+      }
+
+      if (bRoll.tertiaryImageUrl) {
+        const existingTert = tertiaryImagesRef.current.get(sc.id);
+        if (!existingTert || existingTert.dataset.src !== bRoll.tertiaryImageUrl) {
+          const img3 = new Image();
+          img3.dataset.src = bRoll.tertiaryImageUrl;
+          img3.crossOrigin = 'anonymous';
+          img3.src = bRoll.tertiaryImageUrl;
+          tertiaryImagesRef.current.set(sc.id, img3);
         }
       }
     }
@@ -314,6 +334,7 @@ export function VideoMonitor({
             bRollVideo: bRollVideosRef.current.get(scene.id) || null,
             bRollImage: bRollImagesRef.current.get(scene.id) || null,
             secondaryImage: secondaryImagesRef.current.get(scene.id) || null,
+            tertiaryImage: tertiaryImagesRef.current.get(scene.id) || null,
           });
         }
       }
@@ -441,17 +462,28 @@ export function VideoMonitor({
         </div>
 
         {/* Active Footage Info */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100">
-          <div className="inline-flex items-center gap-1.5 min-w-0">
-            <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="truncate">
-              {bRollSource}
-              {currentScene.visual.bRollMedia?.secondaryImageUrl ? ' · Dual-Shot Cut' : ''}
+        <div className="space-y-1 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <div className="inline-flex items-center gap-1.5 min-w-0">
+              <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate">
+                {bRollSource}
+                {currentScene.visual.bRollMedia?.tertiaryImageUrl
+                  ? ' · 3-Shot Sequence'
+                  : currentScene.visual.bRollMedia?.secondaryImageUrl
+                    ? ' · 2-Shot Cut'
+                    : ''}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-500 shrink-0">
+              {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} · {currentScene.visual.cameraMotion}
             </span>
           </div>
-          <span className="font-mono text-[11px] text-slate-500 shrink-0">
-            {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} · {currentScene.visual.cameraMotion}
-          </span>
+          {currentScene.visual.bRollMedia?.relevanceNote && (
+            <p className="text-[11px] text-slate-500 truncate">
+              Visual match: {currentScene.visual.bRollMedia.relevanceNote}
+            </p>
+          )}
         </div>
 
         {/* Scene Timeline Selector */}

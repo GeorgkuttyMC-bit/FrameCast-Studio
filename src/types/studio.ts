@@ -122,10 +122,13 @@ export interface BRollMediaAsset {
   videoUrl?: string;
   imageUrl?: string;
   secondaryImageUrl?: string;
+  tertiaryImageUrl?: string;
   posterUrl?: string;
   title: string;
   sourceLabel: string;
   searchQueryUsed: string;
+  relevanceNote?: string;
+  aiVerified?: boolean;
   loading?: boolean;
 }
 
@@ -138,8 +141,10 @@ export interface SceneVisualAsset {
   accentHex: string;
   metrics: { label: string; value: string }[];
   captionHighlight: string;
+  exactVisualSubject?: string;
   videoSearchQuery: string;
   secondaryShotQuery?: string;
+  tertiaryShotQuery?: string;
   fallbackVideoQuery: string;
   shotPrompt: string;
   cameraMotion: CameraMotionType;

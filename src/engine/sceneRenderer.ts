@@ -19,6 +19,7 @@ export interface RenderFrameParams {
   bRollVideo?: HTMLVideoElement | null;
   bRollImage?: HTMLImageElement | null;
   secondaryImage?: HTMLImageElement | null;
+  tertiaryImage?: HTMLImageElement | null;
 }
 
 const FONT_STACK =
@@ -189,6 +190,21 @@ function getComplementaryMotion(motion: CameraMotionType): CameraMotionType {
       return 'pan-left';
     case 'orbit-zoom':
       return 'dolly-in';
+  }
+}
+
+function getTertiaryMotion(motion: CameraMotionType): CameraMotionType {
+  switch (motion) {
+    case 'dolly-in':
+      return 'pan-left';
+    case 'pan-right':
+      return 'crane-up';
+    case 'pan-left':
+      return 'dolly-in';
+    case 'crane-up':
+      return 'orbit-zoom';
+    case 'orbit-zoom':
+      return 'pan-right';
   }
 }
 
@@ -604,6 +620,7 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     bRollVideo,
     bRollImage,
     secondaryImage,
+    tertiaryImage,
   } = params;
 
   const safeDur = Math.max(2, sceneDurationSec || scene.estimatedDurationSec || 7);
@@ -629,7 +646,13 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     (secondaryImage?.naturalWidth ?? 0) > 0 &&
     (secondaryImage?.naturalHeight ?? 0) > 0;
 
-  // 1. Base backdrop (only visible briefly if media is still loading)
+  const hasTertiaryImage =
+    Boolean(tertiaryImage) &&
+    Boolean(tertiaryImage?.complete) &&
+    (tertiaryImage?.naturalWidth ?? 0) > 0 &&
+    (tertiaryImage?.naturalHeight ?? 0) > 0;
+
+  // 1. Base backdrop (only visible briefly while media is loading)
   if (!hasLiveVideo && !hasPrimaryImage) {
     drawAtmosphericBackdrop(
       ctx,
@@ -644,57 +667,130 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     ctx.fillRect(0, 0, width, height);
   }
 
-  // 2. Shot A (Primary realistic HD video or 1600px editorial photograph)
-  const useTwoShotCut = hasSecondaryImage && safeDur >= 4.2;
-  const cutStart = 0.52;
-  const cutBlend = useTwoShotCut ? clamp((progress - cutStart) / 0.16, 0, 1) : 0;
-  const shotBAlpha = easeInOutCubic(cutBlend);
+  // 2. Multi-Shot Realistic Documentary Montage (3-shot sequence -> 2-shot cut -> single shot)
+  const useThreeShotSequence = hasSecondaryImage && hasTertiaryImage && safeDur >= 5.5;
+  const useTwoShotCut = !useThreeShotSequence && hasSecondaryImage && safeDur >= 3.8;
 
-  if (shotBAlpha < 0.999) {
-    if (hasLiveVideo && bRollVideo) {
+  if (useThreeShotSequence && secondaryImage && tertiaryImage) {
+    // Shot A (0 -> 0.36) -> crossfade -> Shot B (0.36 -> 0.69) -> crossfade -> Shot C (0.69 -> 1.0)
+    const cut1 = 0.34;
+    const cut2 = 0.67;
+    const blendSpan = 0.10;
+
+    const alphaB = easeInOutCubic(clamp((progress - cut1) / blendSpan, 0, 1));
+    const alphaC = easeInOutCubic(clamp((progress - cut2) / blendSpan, 0, 1));
+
+    if (alphaB < 0.999) {
+      if (hasLiveVideo && bRollVideo) {
+        drawCoverWithCameraMotion(
+          ctx,
+          bRollVideo,
+          bRollVideo.videoWidth,
+          bRollVideo.videoHeight,
+          width,
+          height,
+          progress,
+          motion,
+          true,
+          1
+        );
+      } else if (hasPrimaryImage && bRollImage) {
+        drawCoverWithCameraMotion(
+          ctx,
+          bRollImage,
+          bRollImage.naturalWidth,
+          bRollImage.naturalHeight,
+          width,
+          height,
+          clamp(progress / (cut1 + blendSpan), 0, 1),
+          motion,
+          false,
+          1
+        );
+      }
+    }
+
+    if (alphaB > 0.001 && alphaC < 0.999) {
+      const shotBProgress = clamp((progress - cut1) / (cut2 + blendSpan - cut1), 0, 1);
       drawCoverWithCameraMotion(
         ctx,
-        bRollVideo,
-        bRollVideo.videoWidth,
-        bRollVideo.videoHeight,
+        secondaryImage,
+        secondaryImage.naturalWidth,
+        secondaryImage.naturalHeight,
         width,
         height,
-        progress,
-        motion,
-        true,
-        1
-      );
-    } else if (hasPrimaryImage && bRollImage) {
-      drawCoverWithCameraMotion(
-        ctx,
-        bRollImage,
-        bRollImage.naturalWidth,
-        bRollImage.naturalHeight,
-        width,
-        height,
-        useTwoShotCut ? clamp(progress / 0.72, 0, 1) : progress,
-        motion,
+        shotBProgress,
+        getComplementaryMotion(motion),
         false,
-        1
+        alphaB
       );
     }
-  }
 
-  // 3. Shot B (Complementary documentary montage shot via smooth optical crossfade)
-  if (useTwoShotCut && secondaryImage && shotBAlpha > 0.001) {
-    const shotBProgress = clamp((progress - cutStart) / (1 - cutStart), 0, 1);
-    drawCoverWithCameraMotion(
-      ctx,
-      secondaryImage,
-      secondaryImage.naturalWidth,
-      secondaryImage.naturalHeight,
-      width,
-      height,
-      shotBProgress,
-      getComplementaryMotion(motion),
-      false,
-      shotBAlpha
-    );
+    if (alphaC > 0.001) {
+      const shotCProgress = clamp((progress - cut2) / (1 - cut2), 0, 1);
+      drawCoverWithCameraMotion(
+        ctx,
+        tertiaryImage,
+        tertiaryImage.naturalWidth,
+        tertiaryImage.naturalHeight,
+        width,
+        height,
+        shotCProgress,
+        getTertiaryMotion(motion),
+        false,
+        alphaC
+      );
+    }
+  } else {
+    const cutStart = 0.5;
+    const cutBlend = useTwoShotCut ? clamp((progress - cutStart) / 0.14, 0, 1) : 0;
+    const shotBAlpha = easeInOutCubic(cutBlend);
+
+    if (shotBAlpha < 0.999) {
+      if (hasLiveVideo && bRollVideo) {
+        drawCoverWithCameraMotion(
+          ctx,
+          bRollVideo,
+          bRollVideo.videoWidth,
+          bRollVideo.videoHeight,
+          width,
+          height,
+          progress,
+          motion,
+          true,
+          1
+        );
+      } else if (hasPrimaryImage && bRollImage) {
+        drawCoverWithCameraMotion(
+          ctx,
+          bRollImage,
+          bRollImage.naturalWidth,
+          bRollImage.naturalHeight,
+          width,
+          height,
+          useTwoShotCut ? clamp(progress / 0.68, 0, 1) : progress,
+          motion,
+          false,
+          1
+        );
+      }
+    }
+
+    if (useTwoShotCut && secondaryImage && shotBAlpha > 0.001) {
+      const shotBProgress = clamp((progress - cutStart) / (1 - cutStart), 0, 1);
+      drawCoverWithCameraMotion(
+        ctx,
+        secondaryImage,
+        secondaryImage.naturalWidth,
+        secondaryImage.naturalHeight,
+        width,
+        height,
+        shotBProgress,
+        getComplementaryMotion(motion),
+        false,
+        shotBAlpha
+      );
+    }
   }
 
   // 4. Unified Filmic Color Grade & Subtle Optical Vignette

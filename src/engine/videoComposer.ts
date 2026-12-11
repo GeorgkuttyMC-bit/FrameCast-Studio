@@ -22,6 +22,7 @@ interface LoadedSceneMedia {
   video: HTMLVideoElement | null;
   image: HTMLImageElement | null;
   secondaryImage: HTMLImageElement | null;
+  tertiaryImage: HTMLImageElement | null;
 }
 
 const FPS = 30;
@@ -393,6 +394,7 @@ async function encodeWithWebCodecsMp4(params: {
           bRollVideo: media?.video || null,
           bRollImage: media?.image || null,
           secondaryImage: media?.secondaryImage || null,
+          tertiaryImage: media?.tertiaryImage || null,
         });
 
         const timestampUs = globalFrameIdx * FRAME_DURATION_US;
@@ -515,17 +517,18 @@ export async function exportFullVideo(options: {
     const scene = scenes[i];
     const bRoll = scene.visual.bRollMedia;
 
-    const [buf, video, image, secondaryImage] = await Promise.all([
+    const [buf, video, image, secondaryImage, tertiaryImage] = await Promise.all([
       scene.audioDataUrl ? decodeSceneAudio(audioCtx, scene.audioDataUrl) : Promise.resolve(null),
       bRoll?.videoUrl ? loadVideoElement(bRoll.videoUrl) : Promise.resolve(null),
       bRoll?.imageUrl || bRoll?.posterUrl
         ? loadImageElement(bRoll.imageUrl || bRoll.posterUrl || '')
         : Promise.resolve(null),
       bRoll?.secondaryImageUrl ? loadImageElement(bRoll.secondaryImageUrl) : Promise.resolve(null),
+      bRoll?.tertiaryImageUrl ? loadImageElement(bRoll.tertiaryImageUrl) : Promise.resolve(null),
     ]);
 
     decodedBuffers.push(buf);
-    loadedMedia.push({ video, image, secondaryImage });
+    loadedMedia.push({ video, image, secondaryImage, tertiaryImage });
 
     const dur = buf ? buf.duration : scene.actualAudioDurationSec || scene.estimatedDurationSec || 7;
     sceneDurations.push(Math.max(3, dur));
@@ -714,6 +717,7 @@ export async function exportFullVideo(options: {
         bRollVideo: media?.video || null,
         bRollImage: media?.image || null,
         secondaryImage: media?.secondaryImage || null,
+        tertiaryImage: media?.tertiaryImage || null,
       });
 
       const pct = Math.min(82, 20 + Math.round((elapsedSec / totalDurationSec) * 62));
