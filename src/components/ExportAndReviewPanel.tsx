@@ -323,12 +323,14 @@ export function ExportAndReviewPanel({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Download Format</div>
+          <div className="text-xs text-slate-500">Instagram-Ready Export</div>
           <div className="font-mono text-lg font-semibold text-slate-900 mt-1">
-            MP4 (H.264)
+            MP4 (H.264 + AAC)
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            {ffmpegAvailable ? 'Browser WebCodecs + FFmpeg MP4' : 'Built-in Browser H.264 MP4'}
+            {ffmpegAvailable
+              ? 'Main 4.0 · 30fps CFR · 48kHz AAC-LC · faststart'
+              : 'H.264 · 30fps CFR · AAC-LC · FFmpeg.wasm'}
           </div>
         </div>
       </div>

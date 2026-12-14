@@ -1923,11 +1923,16 @@ Also suggest up to 2 concise script polish improvements if any scene narration f
     }
   });
 
-  // Stage 6: FFmpeg Assembly - Convert recorded WebM stream into universal H.264/AAC MP4
+  // Stage 6: FFmpeg Assembly - Produce strict Instagram/Reels/Mobile-compatible H.264 Main 4.0 + AAC-LC MP4
   router.post(
     '/video/transcode-mp4',
     express.raw({
-      type: ['video/webm', 'video/mp4', 'application/octet-stream'],
+      type: [
+        'video/webm',
+        'video/mp4',
+        'application/octet-stream',
+        'application/vnd.framecast.av-bundle',
+      ],
       limit: '150mb',
     }),
     async (req: Request, res: Response) => {
@@ -1942,55 +1947,166 @@ Also suggest up to 2 concise script polish improvements if any scene narration f
         return;
       }
 
+      const contentType = (req.headers['content-type'] || '').toLowerCase();
+      const isAvBundle = contentType.includes('application/vnd.framecast.av-bundle');
+      const inputExt = contentType.includes('video/mp4') || isAvBundle ? 'mp4' : 'webm';
+
       const tmpBase = path.resolve(os.tmpdir());
       const jobId = crypto.randomUUID();
-      const inputPath = path.resolve(tmpBase, `framecast-in-${jobId}.webm`);
+      const inputPath = path.resolve(tmpBase, `framecast-in-${jobId}.${inputExt}`);
+      const audioPath = path.resolve(tmpBase, `framecast-aud-${jobId}.wav`);
       const outputPath = path.resolve(tmpBase, `framecast-out-${jobId}.mp4`);
 
       if (
         !inputPath.startsWith(tmpBase + path.sep) ||
+        !audioPath.startsWith(tmpBase + path.sep) ||
         !outputPath.startsWith(tmpBase + path.sep)
       ) {
         res.status(400).json({ error: 'Invalid temporary file path.' });
         return;
       }
 
+      let hasSeparateAudio = false;
+
       try {
-        await fs.promises.writeFile(inputPath, rawBody);
-        await execFileAsync(
-          '/usr/bin/ffmpeg',
-          [
-            '-y',
+        if (isAvBundle) {
+          if (rawBody.length < 16) {
+            res.status(400).json({ error: 'Invalid video/audio bundle payload.' });
+            return;
+          }
+          const videoLen = rawBody.readUInt32BE(0);
+          if (videoLen < 512 || 4 + videoLen > rawBody.length) {
+            res.status(400).json({ error: 'Corrupt video/audio bundle length header.' });
+            return;
+          }
+          const videoBuf = rawBody.subarray(4, 4 + videoLen);
+          const wavBuf = rawBody.subarray(4 + videoLen);
+          await fs.promises.writeFile(inputPath, videoBuf);
+          if (wavBuf.length > 44) {
+            await fs.promises.writeFile(audioPath, wavBuf);
+            hasSeparateAudio = true;
+          }
+        } else {
+          await fs.promises.writeFile(inputPath, rawBody);
+        }
+
+        // Check whether input video already has an audio track so Instagram NEVER receives a silent/audio-less MP4
+        let inputHasAudio = false;
+        if (!hasSeparateAudio) {
+          try {
+            const probeOut = await execFileAsync(
+              '/usr/bin/ffprobe',
+              [
+                '-v',
+                'error',
+                '-select_streams',
+                'a',
+                '-show_entries',
+                'stream=codec_type',
+                '-of',
+                'csv=p=0',
+                inputPath,
+              ],
+              { timeout: 10000 }
+            );
+            inputHasAudio = Boolean(probeOut.stdout && probeOut.stdout.trim().includes('audio'));
+          } catch {
+            inputHasAudio = false;
+          }
+        }
+
+        // Strict Instagram Reels / Stories / Feed & Universal Mobile H.264/AAC MP4 specification:
+        // - Video: H.264 Main Profile Level 4.0, 8-bit yuv420p, SAR 1:1, CFR 30fps, 2s GOP, 0 B-frames, BT.709 SDR, <= 3.5 Mbps
+        // - Audio: AAC-LC (mp4a.40.2), 48 kHz, Stereo (2ch), 128 kbps (always present)
+        // - Container: ISO MP4 v2 (mp42), non-fragmented, +faststart (moov atom at front)
+        const ffmpegArgs: string[] = ['-y', '-i', inputPath];
+
+        if (hasSeparateAudio) {
+          ffmpegArgs.push('-i', audioPath, '-map', '0:v:0', '-map', '1:a:0');
+        } else if (inputHasAudio) {
+          ffmpegArgs.push('-map', '0:v:0', '-map', '0:a:0');
+        } else {
+          ffmpegArgs.push(
+            '-f',
+            'lavfi',
             '-i',
-            inputPath,
-            '-c:v',
-            'libx264',
-            '-preset',
-            'veryfast',
-            '-crf',
-            '22',
-            '-pix_fmt',
-            'yuv420p',
-            '-c:a',
-            'aac',
-            '-b:a',
-            '128k',
-            '-movflags',
-            '+faststart',
-            outputPath,
-          ],
-          { timeout: 120000 }
+            'anullsrc=channel_layout=stereo:sample_rate=48000',
+            '-map',
+            '0:v:0',
+            '-map',
+            '1:a:0'
+          );
+        }
+
+        ffmpegArgs.push(
+          '-c:v',
+          'libx264',
+          '-profile:v',
+          'main',
+          '-level:v',
+          '4.0',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '21',
+          '-maxrate',
+          '3500k',
+          '-bufsize',
+          '7000k',
+          '-pix_fmt',
+          'yuv420p',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1',
+          '-r',
+          '30',
+          '-vsync',
+          'cfr',
+          '-g',
+          '60',
+          '-keyint_min',
+          '60',
+          '-sc_threshold',
+          '0',
+          '-bf',
+          '0',
+          '-colorspace',
+          'bt709',
+          '-color_primaries',
+          'bt709',
+          '-color_trc',
+          'bt709',
+          '-color_range',
+          'tv',
+          '-c:a',
+          'aac',
+          '-profile:a',
+          'aac_low',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          '-b:a',
+          '128k',
+          '-movflags',
+          '+faststart',
+          '-brand',
+          'mp42',
+          '-shortest',
+          outputPath
         );
+
+        await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: 120000 });
 
         const mp4Buffer = await fs.promises.readFile(outputPath);
         res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('Content-Disposition', 'attachment; filename="framecast-cinema-video.mp4"');
+        res.setHeader('Content-Disposition', 'attachment; filename="framecast-instagram-ready.mp4"');
         res.send(mp4Buffer);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'FFmpeg MP4 assembly failed.';
         res.status(500).json({ error: msg });
       } finally {
         await fs.promises.unlink(inputPath).catch(() => {});
+        await fs.promises.unlink(audioPath).catch(() => {});
         await fs.promises.unlink(outputPath).catch(() => {});
       }
     }
