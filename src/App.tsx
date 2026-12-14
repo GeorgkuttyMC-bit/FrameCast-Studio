@@ -93,36 +93,63 @@ const INITIAL_STAGES: AgentStageState[] = [
 const RECENT_STORAGE_KEY = 'framecast_recent_cinema_runs_v2';
 
 async function postJson<T>(url: string, payload: unknown): Promise<T> {
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  const text = await resp.text();
+  let lastResp: Response | null = null;
+  let lastText = '';
+
+  // Automatically retry once on transient gateway 502/503/504 spikes or cold starts
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await resp.text();
+    lastResp = resp;
+    lastText = text;
+
+    if (resp.ok) {
+      return (text ? JSON.parse(text) : {}) as T;
+    }
+
+    if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 1200));
+      continue;
+    }
+    break;
+  }
+
+  const resp = lastResp!;
   let data: Record<string, unknown> = {};
   try {
-    data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    data = lastText ? (JSON.parse(lastText) as Record<string, unknown>) : {};
   } catch {
     data = {};
   }
 
-  if (!resp.ok) {
-    if (typeof data.error === 'string' && data.error.trim()) {
-      throw new Error(data.error);
-    }
-    if (resp.status === 404) {
-      throw new Error(
-        `API route ${url} returned 404. Verify api/index.ts is deployed and GEMINI_API_KEY is configured.`
-      );
-    }
-    if (resp.status >= 500) {
-      throw new Error(
-        `Server returned ${resp.status} for ${url}. Verify GEMINI_API_KEY is configured in your environment variables.`
-      );
-    }
-    throw new Error(`Request failed (${resp.status})`);
+  if (typeof data.error === 'string' && data.error.trim()) {
+    throw new Error(data.error);
   }
-  return data as T;
+  if (resp.status === 504) {
+    throw new Error(
+      `Request to ${url} timed out (504). Try a shorter input or click Generate Video again.`
+    );
+  }
+  if (resp.status === 502 || resp.status === 503) {
+    throw new Error(
+      `The server is temporarily busy (${resp.status}) for ${url}. Please wait a moment and try again.`
+    );
+  }
+  if (resp.status === 404) {
+    throw new Error(
+      `API route ${url} returned 404. Verify api/index.ts is deployed and GEMINI_API_KEY is configured.`
+    );
+  }
+  if (resp.status >= 500) {
+    throw new Error(
+      `Server returned ${resp.status} for ${url}. Verify GEMINI_API_KEY is configured in your environment variables.`
+    );
+  }
+  throw new Error(`Request failed (${resp.status})`);
 }
 
 export default function App() {
@@ -303,16 +330,24 @@ export default function App() {
               : 'Normalizing source story brief…',
       });
 
-      const extractRes = await postJson<{ extractedText: string; charCount: number }>(
-        '/api/agents/extract-content',
-        {
-          rawText: sourceMode === 'text' ? rawText : undefined,
-          url: sourceMode === 'url' ? sourceUrl : undefined,
-          fileName: sourceMode === 'file' ? uploadedFile?.name : undefined,
-          fileBase64: sourceMode === 'file' ? uploadedFile?.base64 : undefined,
-          fileMimeType: sourceMode === 'file' ? uploadedFile?.mimeType : undefined,
+      let extractRes: { extractedText: string; charCount: number };
+      if (sourceMode === 'text') {
+        const cleaned = rawText.trim().slice(0, 28000);
+        if (!cleaned) {
+          throw new Error('Please enter a topic or brief before generating a video.');
         }
-      );
+        extractRes = { extractedText: cleaned, charCount: cleaned.length };
+      } else {
+        extractRes = await postJson<{ extractedText: string; charCount: number }>(
+          '/api/agents/extract-content',
+          {
+            url: sourceMode === 'url' ? sourceUrl : undefined,
+            fileName: sourceMode === 'file' ? uploadedFile?.name : undefined,
+            fileBase64: sourceMode === 'file' ? uploadedFile?.base64 : undefined,
+            fileMimeType: sourceMode === 'file' ? uploadedFile?.mimeType : undefined,
+          }
+        );
+      }
 
       updateStage('content-extract', {
         status: 'done',

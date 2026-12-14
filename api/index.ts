@@ -71,40 +71,74 @@ function shouldFallbackModel(err: unknown): boolean {
   return (
     msg.includes('429') ||
     msg.includes('503') ||
+    msg.includes('504') ||
     msg.includes('500') ||
     msg.includes('404') ||
     msg.includes('NOT_FOUND') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
     msg.includes('UNAVAILABLE') ||
-    msg.includes('DEADLINE_EXCEEDED')
+    msg.includes('DEADLINE_EXCEEDED') ||
+    msg.includes('AI_TIMEOUT')
   );
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`AI_TIMEOUT: ${label} exceeded ${Math.round(ms / 1000)}s`));
+    }, ms);
+    promise.then(
+      (val) => {
+        if (timer) clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        if (timer) clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
- * Runs a free-tier text/vision Gemini request with exponential backoff across
- * gemini-4-hydrogen and gemini-3.1-flash-lite so temporary 503 demand spikes
- * recover automatically without failing the workflow.
+ * Runs a free-tier text/vision Gemini request with bounded per-attempt timeouts and
+ * fast failover across gemini-4-hydrogen and gemini-3.5-flash-lite so serverless
+ * requests never stall past gateway 504 limits.
  */
 async function generateWithFreeTextModel(
-  buildParams: (model: string, isFallback: boolean) => Parameters<GoogleGenAI['models']['generateContent']>[0]
+  buildParams: (model: string, isFallback: boolean) => Parameters<GoogleGenAI['models']['generateContent']>[0],
+  options?: { preferFastFirst?: boolean; primaryTimeoutMs?: number; fallbackTimeoutMs?: number }
 ) {
   const ai = getAiClient();
-  const attempts: Array<{ model: string; isFallback: boolean; delayAfterMs: number }> = [
-    { model: PRIMARY_TEXT_MODEL, isFallback: false, delayAfterMs: 1200 },
-    { model: FALLBACK_TEXT_MODEL, isFallback: true, delayAfterMs: 2400 },
-    { model: PRIMARY_TEXT_MODEL, isFallback: false, delayAfterMs: 3600 },
-    { model: FALLBACK_TEXT_MODEL, isFallback: true, delayAfterMs: 0 },
-  ];
+  const primaryTimeoutMs = options?.primaryTimeoutMs ?? 20000;
+  const fallbackTimeoutMs = options?.fallbackTimeoutMs ?? 18000;
+  const attempts: Array<{ model: string; isFallback: boolean; timeoutMs: number; delayAfterMs: number }> =
+    options?.preferFastFirst
+      ? [
+          { model: FALLBACK_TEXT_MODEL, isFallback: true, timeoutMs: fallbackTimeoutMs, delayAfterMs: 400 },
+          { model: PRIMARY_TEXT_MODEL, isFallback: false, timeoutMs: primaryTimeoutMs, delayAfterMs: 800 },
+          { model: FALLBACK_TEXT_MODEL, isFallback: true, timeoutMs: fallbackTimeoutMs, delayAfterMs: 0 },
+        ]
+      : [
+          { model: PRIMARY_TEXT_MODEL, isFallback: false, timeoutMs: primaryTimeoutMs, delayAfterMs: 400 },
+          { model: FALLBACK_TEXT_MODEL, isFallback: true, timeoutMs: fallbackTimeoutMs, delayAfterMs: 800 },
+          { model: FALLBACK_TEXT_MODEL, isFallback: true, timeoutMs: fallbackTimeoutMs, delayAfterMs: 0 },
+        ];
 
   let lastError: unknown;
   for (let i = 0; i < attempts.length; i++) {
-    const { model, isFallback, delayAfterMs } = attempts[i];
+    const { model, isFallback, timeoutMs, delayAfterMs } = attempts[i];
     try {
-      return await ai.models.generateContent(buildParams(model, isFallback));
+      return await withTimeout(
+        ai.models.generateContent(buildParams(model, isFallback)),
+        timeoutMs,
+        model
+      );
     } catch (err) {
       lastError = err;
       if (i < attempts.length - 1 && shouldFallbackModel(err)) {
-        const jitter = Math.floor(Math.random() * 350);
+        const jitter = Math.floor(Math.random() * 250);
         await new Promise((r) => setTimeout(r, delayAfterMs + jitter));
         continue;
       }
@@ -148,11 +182,18 @@ function formatApiError(err: unknown): { status: number; message: string } {
         'Free-tier rate limit reached momentarily across free Gemini models. Wait a few seconds and retry.',
     };
   }
+  if (raw.includes('AI_TIMEOUT') || raw.includes('DEADLINE_EXCEEDED') || raw.includes('504')) {
+    return {
+      status: 504,
+      message:
+        'The AI model took too long to respond. Please retry—the system will automatically switch to the faster free Gemini model.',
+    };
+  }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || clean.toLowerCase().includes('high demand')) {
     return {
       status: 503,
       message:
-        'Free Gemini models are temporarily experiencing a high-demand spike (503). Your video is still ready—click Retry Quality Review in a few seconds.',
+        'Free Gemini models are temporarily experiencing a high-demand spike (503). Wait a few seconds and retry.',
     };
   }
   return { status: 500, message: clean || 'Upstream AI agent request failed.' };
@@ -276,10 +317,20 @@ function resolveSafePresetImage(localAssetPath: string): string | null {
 export function createApiRouter(): Router {
   const router = express.Router();
 
-  // If a serverless host (e.g. Vercel) pre-parsed JSON into req.body, mark _body so express.json skips re-reading the stream
+  // If a serverless host (e.g. Vercel) already parsed or drained the request stream, mark _body so express.json never hangs waiting for 'end'
   router.use((req: Request, _res: Response, next: NextFunction) => {
-    if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-      (req as Request & { _body?: boolean })._body = true;
+    const reqAny = req as Request & { _body?: boolean };
+    if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
+      try {
+        req.body = JSON.parse(req.body);
+      } catch {
+        // Leave string body as-is if not JSON
+      }
+      reqAny._body = true;
+    } else if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+      reqAny._body = true;
+    } else if (req.readableEnded) {
+      reqAny._body = true;
     }
     next();
   });
@@ -419,25 +470,28 @@ export function createApiRouter(): Router {
         const mime = (fileMimeType || '').toLowerCase();
 
         if (mime === 'application/pdf' || lowerName.endsWith('.pdf')) {
-          const pdfResp = await generateWithFreeTextModel((model, isFallback) => ({
-            model,
-            contents: {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: 'application/pdf',
-                    data: fileBase64,
+          const pdfResp = await generateWithFreeTextModel(
+            (model, isFallback) => ({
+              model,
+              contents: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'application/pdf',
+                      data: fileBase64,
+                    },
                   },
-                },
-                {
-                  text: 'Extract all meaningful text, headings, key numbers, and main concepts from this PDF document verbatim in clean plain text suitable for preparing a presenter video script.',
-                },
-              ],
-            },
-            config: isFallback
-              ? undefined
-              : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-          }));
+                  {
+                    text: 'Extract all meaningful text, headings, key numbers, and main concepts from this PDF document verbatim in clean plain text suitable for preparing a video script.',
+                  },
+                ],
+              },
+              config: isFallback
+                ? undefined
+                : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
+            }),
+            { preferFastFirst: true, fallbackTimeoutMs: 20000, primaryTimeoutMs: 20000 }
+          );
           if (pdfResp.text) {
             segments.push(`Uploaded PDF (${fileName || 'document.pdf'}):\n${pdfResp.text.trim()}`);
           }
@@ -487,16 +541,64 @@ export function createApiRouter(): Router {
           });
           return;
         }
-        const urlResp = await generateWithFreeTextModel((model, isFallback) => ({
-          model,
-          contents: `Read the web page at ${cleanUrl} and extract the main topic, key facts, statistics, and structured talking points in clean plain text.`,
-          config: {
-            tools: [{ urlContext: {} }],
-            ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
-          },
-        }));
-        if (urlResp.text) {
-          segments.push(`Web Source (${cleanUrl}):\n${urlResp.text.trim()}`);
+
+        // Fast-path: fetch the public webpage directly (< 1.5s) to avoid slow Gemini urlContext 504 timeouts
+        let directWebText = '';
+        try {
+          const pageResp = await fetch(cleanUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FrameCastStudio/3.0; +https://framecast.studio)',
+              Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+            },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(8000),
+          });
+          if (pageResp.ok && isSafePublicUrl(pageResp.url || cleanUrl)) {
+            const rawHtml = (await pageResp.text()).slice(0, 350000);
+            const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+            const pageTitle = titleMatch ? stripXmlTags(titleMatch[1]) : '';
+            const cleaned = rawHtml
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+              .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+              .replace(/<(nav|footer|header|aside)[\s\S]*?<\/\1>/gi, ' ')
+              .replace(/<\/(p|div|li|h1|h2|h3|h4|article|section|br)>/gi, '\n')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&nbsp;/gi, ' ')
+              .replace(/&amp;/gi, '&')
+              .replace(/&quot;/gi, '"')
+              .replace(/&#39;/gi, "'")
+              .replace(/&lt;/gi, '<')
+              .replace(/&gt;/gi, '>')
+              .replace(/[ \t]+/g, ' ')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+            if (cleaned.length >= 160) {
+              directWebText = `${pageTitle ? `${pageTitle}\n\n` : ''}${cleaned.slice(0, 22000)}`;
+            }
+          }
+        } catch {
+          // Fall back to Gemini urlContext below
+        }
+
+        if (directWebText) {
+          segments.push(`Web Source (${cleanUrl}):\n${directWebText}`);
+        } else {
+          const urlResp = await generateWithFreeTextModel(
+            (model, isFallback) => ({
+              model,
+              contents: `Read the web page at ${cleanUrl} and extract the main topic, key facts, statistics, and structured talking points in clean plain text.`,
+              config: {
+                tools: [{ urlContext: {} }],
+                ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+              },
+            }),
+            { preferFastFirst: true, fallbackTimeoutMs: 16000, primaryTimeoutMs: 16000 }
+          );
+          if (urlResp.text) {
+            segments.push(`Web Source (${cleanUrl}):\n${urlResp.text.trim()}`);
+          }
         }
       }
 
