@@ -8,6 +8,7 @@ import {
   StoryboardScene,
   VideoOutputStyle,
 } from '../types/studio';
+import { three3DCinemaRenderer } from './three3dSceneRenderer';
 
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D;
@@ -24,6 +25,8 @@ export interface RenderFrameParams {
   bRollImage?: HTMLImageElement | null;
   secondaryImage?: HTMLImageElement | null;
   tertiaryImage?: HTMLImageElement | null;
+  animWanVideo?: HTMLVideoElement | null;
+  animCgiImage?: HTMLImageElement | null;
   animBgImage?: HTMLImageElement | null;
   animMidImage?: HTMLImageElement | null;
   animFgImage?: HTMLImageElement | null;
@@ -782,13 +785,32 @@ function renderAnimatedSceneLayers(params: {
   height: number;
   scene: StoryboardScene;
   elapsedSec: number;
+  durationSec: number;
   progress: number;
+  motion: CameraMotionType;
+  grade: CinemaColorGrade;
+  animWanVideo?: HTMLVideoElement | null;
+  animCgiImage?: HTMLImageElement | null;
   animBgImage?: HTMLImageElement | null;
   animMidImage?: HTMLImageElement | null;
   animFgImage?: HTMLImageElement | null;
 }) {
-  const { ctx, width, height, scene, elapsedSec, progress, animBgImage, animMidImage, animFgImage } =
-    params;
+  const {
+    ctx,
+    width,
+    height,
+    scene,
+    elapsedSec,
+    durationSec,
+    progress,
+    motion,
+    grade,
+    animWanVideo,
+    animCgiImage,
+    animBgImage,
+    animMidImage,
+    animFgImage,
+  } = params;
   const anim = scene.visual.animatedMedia;
   const palette = anim?.palette || {
     bgTop: '#0f172a',
@@ -799,7 +821,95 @@ function renderAnimatedSceneLayers(params: {
   const motionStyle: AnimatedMotionStyle = anim?.motionStyle || 'parallax-glide';
   const accentType: AnimatedAccentType = anim?.animatedAccents || 'floating-sparks';
 
-  // 1. Base gradient backdrop
+  // TIER 1: Real AI-Generated 3D Video Clip (Wan 2.2 / Wan 2.1)
+  const hasWanVideo =
+    Boolean(animWanVideo) &&
+    (animWanVideo?.readyState ?? 0) >= 2 &&
+    (animWanVideo?.videoWidth ?? 0) > 0 &&
+    (animWanVideo?.videoHeight ?? 0) > 0;
+
+  if (hasWanVideo && animWanVideo) {
+    ctx.fillStyle = '#070b12';
+    ctx.fillRect(0, 0, width, height);
+    drawCoverWithCameraMotion(
+      ctx,
+      animWanVideo,
+      animWanVideo.videoWidth,
+      animWanVideo.videoHeight,
+      width,
+      height,
+      progress,
+      motion,
+      true,
+      1
+    );
+    applyFilmicColorGrade(ctx, width, height, grade);
+    return;
+  }
+
+  // TIER 2: Real AI-Generated 3D CGI Keyframe (FLUX.1-schnell) rendered in Three.js 3D Depth-Parallax WebGL
+  const hasCgiKeyframe =
+    Boolean(animCgiImage) &&
+    Boolean(animCgiImage?.complete) &&
+    (animCgiImage?.naturalWidth ?? 0) > 0 &&
+    (animCgiImage?.naturalHeight ?? 0) > 0;
+
+  if (hasCgiKeyframe && animCgiImage) {
+    const rendered3dDepth = three3DCinemaRenderer.render3DDepthCgiToCanvas({
+      targetCtx: ctx,
+      width,
+      height,
+      cgiImage: animCgiImage,
+      spec: anim?.three3dSpec,
+      elapsedSec,
+      durationSec,
+    });
+    if (!rendered3dDepth) {
+      drawCoverWithCameraMotion(
+        ctx,
+        animCgiImage,
+        animCgiImage.naturalWidth,
+        animCgiImage.naturalHeight,
+        width,
+        height,
+        progress,
+        motion,
+        false,
+        1
+      );
+      drawAnimatedAtmosphere(
+        ctx,
+        width,
+        height,
+        accentType,
+        palette.accent,
+        palette.highlight,
+        elapsedSec,
+        'front'
+      );
+    }
+    applyFilmicColorGrade(ctx, width, height, grade);
+    return;
+  }
+
+  // TIER 3: Real-Time Three.js PBR 3D Animated Cinema World (Gemini-directed 3D architecture, studio IBL & ACES tone mapping)
+  if (anim?.three3dSpec) {
+    const rendered3dWorld = three3DCinemaRenderer.renderThree3DWorldToCanvas({
+      targetCtx: ctx,
+      width,
+      height,
+      sceneId: scene.id,
+      spec: anim.three3dSpec,
+      elapsedSec,
+      durationSec,
+    });
+    if (rendered3dWorld) {
+      applyFilmicColorGrade(ctx, width, height, grade);
+      return;
+    }
+  }
+
+  // Fallback if WebGL unavailable or legacy SVG layers exist
   const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
   bgGrad.addColorStop(0, palette.bgTop);
   bgGrad.addColorStop(1, palette.bgBottom);
@@ -809,7 +919,6 @@ function renderAnimatedSceneLayers(params: {
   const smoothP = easeInOutCubic(progress);
   const intro = easeInOutCubic(clamp(elapsedSec / 0.72, 0, 1));
 
-  // 2. Background vector layer (slow deep parallax)
   if (animBgImage && animBgImage.complete && animBgImage.naturalWidth > 0) {
     const bgScale = 1.05 + 0.055 * smoothP;
     const bgShiftX = (smoothP - 0.5) * width * -0.028;
@@ -819,7 +928,6 @@ function renderAnimatedSceneLayers(params: {
     drawAtmosphericBackdrop(ctx, width, height, scene.visual.bRollTheme || 'studio-abstract', elapsedSec, true);
   }
 
-  // 3. Mid-layer procedural 60fps atmospheric animation (sunbeams, starfield, water ripples, wind, rings)
   drawAnimatedAtmosphere(
     ctx,
     width,
@@ -831,7 +939,6 @@ function renderAnimatedSceneLayers(params: {
     'mid'
   );
 
-  // 4. Midground Hero Subject layer (spring entrance + organic living motion)
   if (animMidImage && animMidImage.complete && animMidImage.naturalWidth > 0) {
     let midScale = 0.94 + 0.06 * intro + 0.045 * smoothP;
     let midX = (smoothP - 0.5) * width * 0.022;
@@ -853,14 +960,12 @@ function renderAnimatedSceneLayers(params: {
       midY += Math.sin(elapsedSec * 0.8) * height * 0.014;
       midRot = Math.sin(elapsedSec * 0.55) * 0.024;
     } else {
-      // parallax-glide
       midY += Math.sin(elapsedSec * 1.2) * height * 0.008;
     }
 
     drawAnimatedLayer(ctx, animMidImage, width, height, midScale, midX, midY, midRot, intro);
   }
 
-  // 5. Foreground framing layer (faster depth parallax)
   if (animFgImage && animFgImage.complete && animFgImage.naturalWidth > 0) {
     const fgScale = 1.07 + 0.04 * smoothP;
     const fgX = (smoothP - 0.5) * width * 0.055;
@@ -868,7 +973,6 @@ function renderAnimatedSceneLayers(params: {
     drawAnimatedLayer(ctx, animFgImage, width, height, fgScale, fgX, fgY, 0, 0.95);
   }
 
-  // 6. Foreground drifting sparks / leaves
   drawAnimatedAtmosphere(
     ctx,
     width,
@@ -884,7 +988,7 @@ function renderAnimatedSceneLayers(params: {
 /**
  * Full-screen studio frame renderer supporting both:
  *  - 'realistic': AI-curated 3-shot HD video & real-world photography montage
- *  - 'animated': Free-tier Gemini 3-layer 2.5D illustrated vector animation + 60fps effects
+ *  - 'animated': Realistic 3D AI Animated Video (Wan 2.2/2.1 AI Video + FLUX 3D CGI Depth + Three.js PBR 3D Worlds)
  */
 export function renderStudioFrame(params: RenderFrameParams): void {
   const {
@@ -901,6 +1005,8 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     bRollImage,
     secondaryImage,
     tertiaryImage,
+    animWanVideo,
+    animCgiImage,
     animBgImage,
     animMidImage,
     animFgImage,
@@ -918,7 +1024,12 @@ export function renderStudioFrame(params: RenderFrameParams): void {
       height,
       scene,
       elapsedSec: sceneElapsedSec,
+      durationSec: safeDur,
       progress,
+      motion,
+      grade,
+      animWanVideo,
+      animCgiImage,
       animBgImage,
       animMidImage,
       animFgImage,

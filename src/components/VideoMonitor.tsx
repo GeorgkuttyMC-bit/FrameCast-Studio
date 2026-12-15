@@ -17,6 +17,7 @@ import {
   CinemaColorGrade,
   CinemaOverlayStyle,
   getVideoDimensions,
+  isAnimatedSceneReady,
   StoryboardScene,
   VIDEO_LANGUAGE_OPTIONS,
   VideoAspectRatio,
@@ -66,7 +67,9 @@ export function VideoMonitor({
   const secondaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const tertiaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
-  // Per-scene cached animated 2.5D SVG layer elements
+  // Per-scene cached animated 3D video (Wan 2.2/2.1), 3D CGI keyframes (FLUX), and optional legacy layers
+  const animWanVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const animCgiImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const animBgRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const animMidRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const animFgRef = useRef<Map<string, HTMLImageElement>>(new Map());
@@ -131,7 +134,7 @@ export function VideoMonitor({
       body: JSON.stringify({
         sceneTitle: 'Clean Energy Transformation',
         exactVisualSubject: 'sunlit photovoltaic solar farm and coastal offshore wind turbines at golden hour',
-        shotPrompt: 'Wide stylized 2.5D animated vector illustration of glowing solar arrays and graceful coastal wind turbines under warm sunbeams',
+        shotPrompt: 'Photorealistic 3D animated Unreal Engine 5 cinema shot of sunlit solar arrays and graceful spinning coastal wind turbines at golden hour with volumetric light rays',
         narration:
           'Across sunlit plains and coastal horizons, modern renewable technology is transforming how cities power everyday life.',
         accentHex: '#38bdf8',
@@ -167,16 +170,16 @@ export function VideoMonitor({
       visual: {
         overlayStyle: defaultOverlayStyle,
         colorGrade: defaultColorGrade,
-        kicker: videoStyle === 'animated' ? 'AI ANIMATED PREVIEW' : 'CINEMA PREVIEW',
+        kicker: videoStyle === 'animated' ? '3D AI ANIMATED PREVIEW' : 'CINEMA PREVIEW',
         headline: 'The Global Clean Energy Transition',
         subheadline:
           videoStyle === 'animated'
-            ? 'Free-tier Gemini 3-layer 2.5D vector animation with 60fps atmospheric motion'
+            ? 'Realistic 3D AI animated video via free Wan 2.2 / FLUX 3D CGI & Three.js PBR'
             : 'Realistic HD footage with multi-shot cuts and synchronized voiceover',
         accentHex: '#38bdf8',
         metrics: [{ label: 'Clean Power Growth', value: '2.4×' }],
         captionHighlight:
-          videoStyle === 'animated' ? 'Free-tier AI animated video' : 'Realistic AI-directed cinema',
+          videoStyle === 'animated' ? 'Realistic 3D AI animated video' : 'Realistic AI-directed cinema',
         videoSearchQuery: 'solar farm aerial landscape',
         secondaryShotQuery: 'wind turbines ocean sunset',
         fallbackVideoQuery: 'renewable energy landscape',
@@ -224,6 +227,16 @@ export function VideoMonitor({
     for (const id of tertiaryImagesRef.current.keys()) {
       if (!validIds.has(id)) tertiaryImagesRef.current.delete(id);
     }
+    for (const [id, vid] of animWanVideosRef.current.entries()) {
+      if (!validIds.has(id)) {
+        vid.pause();
+        vid.src = '';
+        animWanVideosRef.current.delete(id);
+      }
+    }
+    for (const id of animCgiImagesRef.current.keys()) {
+      if (!validIds.has(id)) animCgiImagesRef.current.delete(id);
+    }
     for (const id of animBgRef.current.keys()) {
       if (!validIds.has(id)) animBgRef.current.delete(id);
     }
@@ -235,9 +248,48 @@ export function VideoMonitor({
     }
 
     for (const sc of effectiveScenes) {
-      // Preload animated SVG data URLs
+      // Preload 3D Animated media (Wan 2.2/2.1 MP4 video, FLUX 3D CGI keyframe, and legacy layers)
       const anim = sc.visual.animatedMedia;
       if (anim) {
+        if (anim.wanVideoUrl) {
+          const exVid = animWanVideosRef.current.get(sc.id);
+          if (!exVid || exVid.dataset.src !== anim.wanVideoUrl) {
+            if (exVid) {
+              exVid.pause();
+              exVid.src = '';
+            }
+            const video = document.createElement('video');
+            video.dataset.src = anim.wanVideoUrl;
+            video.crossOrigin = 'anonymous';
+            video.muted = true;
+            video.loop = true;
+            video.playsInline = true;
+            video.preload = 'auto';
+            video.src = anim.wanVideoUrl;
+            video.load();
+            video.play().catch(() => {});
+            animWanVideosRef.current.set(sc.id, video);
+          }
+        } else {
+          const exVid = animWanVideosRef.current.get(sc.id);
+          if (exVid) {
+            exVid.pause();
+            exVid.src = '';
+            animWanVideosRef.current.delete(sc.id);
+          }
+        }
+        if (anim.cgiKeyframeUrl) {
+          const exCgi = animCgiImagesRef.current.get(sc.id);
+          if (!exCgi || exCgi.dataset.src !== anim.cgiKeyframeUrl) {
+            const img = new Image();
+            img.dataset.src = anim.cgiKeyframeUrl;
+            img.crossOrigin = 'anonymous';
+            img.src = anim.cgiKeyframeUrl;
+            animCgiImagesRef.current.set(sc.id, img);
+          }
+        } else {
+          animCgiImagesRef.current.delete(sc.id);
+        }
         if (anim.backgroundSvgDataUrl) {
           const ex = animBgRef.current.get(sc.id);
           if (!ex || ex.dataset.src !== anim.backgroundSvgDataUrl) {
@@ -342,12 +394,24 @@ export function VideoMonitor({
         vid.src = '';
       }
       bRollVideosRef.current.clear();
+      for (const vid of animWanVideosRef.current.values()) {
+        vid.pause();
+        vid.src = '';
+      }
+      animWanVideosRef.current.clear();
     };
   }, []);
 
-  // Keep active scene's HD video clip playing smoothly
+  // Keep active scene's HD cinema or Wan 3D video clip playing smoothly
   useEffect(() => {
     for (const [id, vid] of bRollVideosRef.current.entries()) {
+      if (id === currentScene.id) {
+        if (vid.paused) vid.play().catch(() => {});
+      } else {
+        if (!vid.paused) vid.pause();
+      }
+    }
+    for (const [id, vid] of animWanVideosRef.current.entries()) {
       if (id === currentScene.id) {
         if (vid.paused) vid.play().catch(() => {});
       } else {
@@ -446,6 +510,8 @@ export function VideoMonitor({
             bRollImage: bRollImagesRef.current.get(scene.id) || null,
             secondaryImage: secondaryImagesRef.current.get(scene.id) || null,
             tertiaryImage: tertiaryImagesRef.current.get(scene.id) || null,
+            animWanVideo: animWanVideosRef.current.get(scene.id) || null,
+            animCgiImage: animCgiImagesRef.current.get(scene.id) || null,
             animBgImage: animBgRef.current.get(scene.id) || null,
             animMidImage: animMidRef.current.get(scene.id) || null,
             animFgImage: animFgRef.current.get(scene.id) || null,
@@ -489,7 +555,7 @@ export function VideoMonitor({
   const bRollSource = currentScene.visual.bRollMedia?.sourceLabel || 'HD Cinema Engine';
   const animAsset = currentScene.visual.animatedMedia;
   const hasAnimatedScenes =
-    scenes.length > 0 && scenes.some((s) => Boolean(s.visual.animatedMedia?.midgroundSvgDataUrl));
+    scenes.length > 0 && scenes.some((s) => isAnimatedSceneReady(s.visual.animatedMedia));
   const langLabel = VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English';
   const progressPct = Math.min(100, (sceneElapsedSec / currentDuration) * 100);
 
@@ -519,7 +585,7 @@ export function VideoMonitor({
           <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
             <span className="text-xs font-medium">
-              Generating 3-layer AI animated artwork with free-tier Gemini…
+              Generating realistic 3D animated scene (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…
             </span>
           </div>
         )}
@@ -601,7 +667,7 @@ export function VideoMonitor({
                 }`}
               >
                 <Layers className="w-3 h-3" />
-                <span>AI Animated</span>
+                <span>3D AI Video</span>
               </button>
             </div>
 
@@ -641,8 +707,8 @@ export function VideoMonitor({
               <span className="truncate">
                 {videoStyle === 'animated'
                   ? animAsset
-                    ? `AI Animated (${animAsset.modelUsed}) · 3-Layer 2.5D · ${animAsset.motionStyle}`
-                    : 'AI Animated Engine · Click AI Animated to build scenes'
+                    ? `${animAsset.engineLabel || 'Realistic 3D AI Video'} · ${animAsset.three3dSpec?.archetype || animAsset.motionStyle}`
+                    : '3D AI Video Engine (Wan 2.2 / FLUX / Three.js) · Click 3D AI Video'
                   : `${bRollSource}${
                       currentScene.visual.bRollMedia?.tertiaryImageUrl
                         ? ' · 3-Shot Sequence'
@@ -655,13 +721,13 @@ export function VideoMonitor({
             <span className="font-mono text-[11px] text-slate-500 shrink-0">
               {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} ·{' '}
               {videoStyle === 'animated'
-                ? animAsset?.motionStyle || 'hero-float'
+                ? animAsset?.three3dSpec?.cameraRig || animAsset?.motionStyle || 'dolly-in'
                 : currentScene.visual.cameraMotion}
             </span>
           </div>
           {videoStyle === 'animated' && animAsset?.artDirectionNote && (
             <p className="text-[11px] text-slate-500 truncate">
-              Art direction: {animAsset.artDirectionNote}
+              3D direction: {animAsset.artDirectionNote}
             </p>
           )}
           {videoStyle === 'realistic' && currentScene.visual.bRollMedia?.relevanceNote && (

@@ -357,9 +357,9 @@ export function createApiRouter(): Router {
     });
   });
 
-  // Strict allowlisted HTTPS image proxy for Openverse / Flickr / Wikimedia / NASA editorial photos
-  // Ensures every curated realistic photograph renders cleanly into HTML5 Canvas & H.264 MP4 export without CORS errors.
-  const isAllowedProxyImageHost = (hostname: string): boolean => {
+  // Strict allowlisted HTTPS media proxy for editorial photos + free AI 3D video/CGI generators (Wan 2.2 / Wan 2.1 / FLUX Spaces)
+  // Ensures every curated photo, 3D CGI keyframe, and Wan MP4 clip loads cleanly into HTML5 Video/Canvas & H.264 MP4 export without CORS errors.
+  const isAllowedProxyMediaHost = (hostname: string): boolean => {
     const h = hostname.toLowerCase();
     return (
       h === 'upload.wikimedia.org' ||
@@ -372,7 +372,11 @@ export function createApiRouter(): Router {
       h === 'images.rawpixel.com' ||
       h === 'cdn.stocksnap.io' ||
       h === 'images.pexels.com' ||
-      h === 'images.unsplash.com'
+      h === 'images.unsplash.com' ||
+      /^[a-z0-9][a-z0-9-]*\.hf\.space$/.test(h) ||
+      h === 'cdn-uploads.huggingface.co' ||
+      h === 'image.pollinations.ai' ||
+      h === 'r2.aihorde.net'
     );
   };
 
@@ -390,21 +394,35 @@ export function createApiRouter(): Router {
         res.status(400).json({ error: 'Malformed media url.' });
         return;
       }
-      if (parsed.protocol !== 'https:' || !isAllowedProxyImageHost(parsed.hostname)) {
+      if (parsed.protocol !== 'https:' || !isAllowedProxyMediaHost(parsed.hostname)) {
         res.status(403).json({ error: 'Media host is not on the public cinema allowlist.' });
         return;
       }
 
+      const proxyHeaders: Record<string, string> = {
+        'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)',
+        Accept: 'video/mp4,video/webm,image/webp,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5',
+      };
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+      if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader.trim())) {
+        proxyHeaders.Range = rangeHeader.trim();
+      }
+      const hfToken = process.env.HF_TOKEN?.trim();
+      if (
+        hfToken &&
+        (/^[a-z0-9][a-z0-9-]*\.hf\.space$/.test(parsed.hostname.toLowerCase()) ||
+          parsed.hostname.toLowerCase() === 'cdn-uploads.huggingface.co')
+      ) {
+        proxyHeaders.Authorization = `Bearer ${hfToken}`;
+      }
+
       const upstream = await fetch(parsed.toString(), {
-        headers: {
-          'User-Agent': 'FrameCastStudio/3.0 (https://framecast.studio)',
-          Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
-        },
+        headers: proxyHeaders,
         redirect: 'follow',
-        signal: AbortSignal.timeout(9000),
+        signal: AbortSignal.timeout(20000),
       });
 
-      if (!upstream.ok) {
+      if (!upstream.ok && upstream.status !== 206) {
         res.status(upstream.status).end();
         return;
       }
@@ -412,7 +430,7 @@ export function createApiRouter(): Router {
       // Verify final redirected URL is still on the strict allowlist (prevents open-redirect SSRF)
       try {
         const finalUrl = new URL(upstream.url || parsed.toString());
-        if (finalUrl.protocol !== 'https:' || !isAllowedProxyImageHost(finalUrl.hostname)) {
+        if (finalUrl.protocol !== 'https:' || !isAllowedProxyMediaHost(finalUrl.hostname)) {
           res.status(403).end();
           return;
         }
@@ -422,19 +440,32 @@ export function createApiRouter(): Router {
       }
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.startsWith('image/')) {
+      const isImage = contentType.startsWith('image/');
+      const isVideo =
+        contentType.startsWith('video/mp4') ||
+        contentType.startsWith('video/webm') ||
+        (contentType.includes('octet-stream') && /\.mp4(\?|$)/i.test(parsed.pathname));
+
+      if (!isImage && !isVideo) {
         res.status(415).end();
         return;
       }
 
+      const maxBytes = isVideo ? 35 * 1024 * 1024 : 12 * 1024 * 1024;
       const arr = await upstream.arrayBuffer();
-      if (arr.byteLength === 0 || arr.byteLength > 12 * 1024 * 1024) {
+      if (arr.byteLength === 0 || arr.byteLength > maxBytes) {
         res.status(413).end();
         return;
       }
 
-      res.setHeader('Content-Type', contentType.split(';')[0]);
+      res.status(upstream.status === 206 ? 206 : 200);
+      res.setHeader('Content-Type', isVideo ? 'video/mp4' : contentType.split(';')[0]);
       res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Accept-Ranges', 'bytes');
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) {
+        res.setHeader('Content-Range', contentRange);
+      }
       res.setHeader('Cache-Control', 'public, max-age=86400');
       res.send(Buffer.from(arr));
     } catch {
@@ -994,7 +1025,7 @@ Strict Cinematography & Exact-Visual Rules:
           const parsed = new URL(rawUrl);
           if (parsed.protocol !== 'https:') return null;
           if (isDirectCorsHost(rawUrl)) return rawUrl;
-          if (isAllowedProxyImageHost(parsed.hostname)) {
+          if (isAllowedProxyMediaHost(parsed.hostname)) {
             return `/api/media/proxy?url=${encodeURIComponent(rawUrl)}`;
           }
           return null;
@@ -1598,18 +1629,21 @@ Strict Selection Rules:
     }
   });
 
-  // Stage 4A-Alt: Free AI Animated Video Art Director Agent (Gemini 4 Hydrogen / Gemini 3.5 Flash Lite)
-  // Generates bespoke 3-layer vector illustration scenes (Background, Hero Midground, Foreground) + 60fps choreography
-  // strictly tailored to the scene's exact content using 100% free-tier Gemini models.
+  // Stage 4A-Alt: Realistic 3D AI Animated Video Director Agent
+  // 3-Tier Free AI 3D Animation Stack:
+  //   Tier 1: Free Hugging Face Wan 2.2 / Wan 2.1 AI Video Generation (from FLUX.1-schnell 3D CGI keyframe)
+  //   Tier 2: Free FLUX.1-schnell 3D CGI Keyframe rendered in real-time Three.js WebGL 3D depth-parallax + volumetric lighting
+  //   Tier 3: Gemini-directed Real-Time Three.js PBR 3D Animated World (10 composite 3D scenes with studio IBL & ACES tone mapping)
   router.post('/agents/generate-animated-scene', async (req: Request, res: Response) => {
     try {
       const {
-        sceneTitle = 'Animated Scene',
+        sceneTitle = 'Animated 3D Scene',
         narration = '',
         exactVisualSubject = '',
         shotPrompt = '',
         colorGrade = 'cinematic-teal',
         aspectRatio = '16:9',
+        skipRemoteVideo = false,
       }: {
         sceneTitle?: string;
         narration?: string;
@@ -1617,82 +1651,339 @@ Strict Selection Rules:
         shotPrompt?: string;
         colorGrade?: string;
         aspectRatio?: string;
+        skipRemoteVideo?: boolean;
       } = req.body ?? {};
-
-      const dimMap: Record<string, { w: number; h: number }> = {
-        '16:9': { w: 1280, h: 720 },
-        '9:16': { w: 720, h: 1280 },
-        '1:1': { w: 1080, h: 1080 },
-        '4:5': { w: 864, h: 1080 },
-      };
-      const { w, h } = dimMap[aspectRatio] || dimMap['16:9'];
 
       const safeHex = (val: unknown, fallback: string): string =>
         typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim()) ? val.trim() : fallback;
 
-      const sanitizeSvgToDataUrl = (raw: string, fallbackInner: string): string => {
-        const match = String(raw || '').match(/<svg[\s\S]*?<\/svg>/i);
-        let svg = match ? match[0] : '';
+      // Optimal Wan 2.2 / FLUX dimensions matching aspect ratio (multiples of 16)
+      const genDimsMap: Record<string, { w: number; h: number }> = {
+        '16:9': { w: 832, h: 480 },
+        '9:16': { w: 480, h: 832 },
+        '1:1': { w: 640, h: 640 },
+        '4:5': { w: 576, h: 720 },
+      };
+      const genDims = genDimsMap[aspectRatio] || genDimsMap['16:9'];
+      const hfToken = process.env.HF_TOKEN?.trim();
+      const hfAuthHeaders: Record<string, string> = hfToken
+        ? { Authorization: `Bearer ${hfToken}` }
+        : {};
 
-        if (svg) {
-          // Strip dangerous / tainting tags & attributes while preserving rich vector illustration primitives
-          svg = svg
-            .replace(/<script[\s\S]*?<\/script>/gi, '')
-            .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
-            .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
-            .replace(/<image[\s\S]*?(\/>|<\/image>)/gi, '')
-            .replace(/<text[\s\S]*?<\/text>/gi, '')
-            .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-            .replace(/(xlink:)?href\s*=\s*["']\s*(?:https?:|javascript:|data:)[^"']*["']/gi, '')
-            .replace(/url\(\s*['"]?\s*https?:[^)]+\)/gi, 'none');
+      // Helper: Call a public Hugging Face Gradio v5 Space API with strict timeout & clean SSE parsing
+      const callGradioSpace = async (
+        host: string,
+        endpoint: string,
+        data: unknown[],
+        timeoutMs: number
+      ): Promise<unknown[] | null> => {
+        try {
+          const postRes = await fetch(`https://${host}/gradio_api/call/${endpoint}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...hfAuthHeaders },
+            body: JSON.stringify({ data }),
+            signal: AbortSignal.timeout(Math.min(10000, timeoutMs)),
+          });
+          if (!postRes.ok) return null;
+          const postJson = (await postRes.json()) as { event_id?: string };
+          if (!postJson?.event_id) return null;
 
-          // Normalize root <svg> tag so browsers rasterize at exact crisp HD dimensions
-          svg = svg.replace(
-            /<svg[^>]*>/i,
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`
+          const sseRes = await fetch(
+            `https://${host}/gradio_api/call/${endpoint}/${encodeURIComponent(postJson.event_id)}`,
+            {
+              headers: { ...hfAuthHeaders },
+              signal: AbortSignal.timeout(timeoutMs),
+            }
           );
-        }
+          if (!sseRes.ok) return null;
+          const sseText = await sseRes.text();
+          if (sseText.includes('event: error')) return null;
 
-        if (!svg || svg.length < 70 || !svg.includes('</svg>')) {
-          svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${fallbackInner}</svg>`;
+          const completeIdx = sseText.lastIndexOf('event: complete');
+          if (completeIdx < 0) return null;
+          const afterComplete = sseText.slice(completeIdx);
+          const dataLine = afterComplete
+            .split('\n')
+            .find((line) => line.trim().startsWith('data:'));
+          if (!dataLine) return null;
+          const parsed = JSON.parse(dataLine.replace(/^data:\s*/, '').trim());
+          return Array.isArray(parsed) ? parsed : null;
+        } catch {
+          return null;
         }
-
-        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
       };
 
+      // Helper: Generate a photorealistic 3D CGI keyframe via free FLUX.1-schnell HF Spaces
+      const generateFree3dCgiKeyframe = async (
+        prompt: string
+      ): Promise<{ url: string; buffer: Buffer; mimeType: string; provider: string } | null> => {
+        const fluxSpaces = [
+          'black-forest-labs-flux-1-schnell.hf.space',
+          'evalstate-flux1-schnell.hf.space',
+        ];
+        for (const host of fluxSpaces) {
+          const result = await callGradioSpace(
+            host,
+            'infer',
+            [prompt, 0, true, genDims.w, genDims.h, 4],
+            12000
+          );
+          const firstItem = result?.[0] as { url?: string; path?: string } | undefined;
+          const rawUrl = firstItem?.url;
+          if (typeof rawUrl === 'string' && rawUrl.startsWith('https://')) {
+            try {
+              const imgRes = await fetch(rawUrl, {
+                headers: { ...hfAuthHeaders },
+                signal: AbortSignal.timeout(8000),
+              });
+              if (imgRes.ok) {
+                const buf = Buffer.from(await imgRes.arrayBuffer());
+                if (buf.byteLength > 2048) {
+                  return {
+                    url: rawUrl,
+                    buffer: buf,
+                    mimeType: imgRes.headers.get('content-type') || 'image/webp',
+                    provider: 'FLUX.1-schnell 3D CGI',
+                  };
+                }
+              }
+            } catch {
+              // Try next provider
+            }
+          }
+        }
+
+        // Quick Pollinations FLUX check (fails fast in <1s if network rate limit active)
+        try {
+          const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 400))}?width=${genDims.w}&height=${genDims.h}&model=flux&nologo=true`;
+          const pollRes = await fetch(pollUrl, {
+            headers: { Accept: 'image/*' },
+            signal: AbortSignal.timeout(7000),
+          });
+          const ct = (pollRes.headers.get('content-type') || '').toLowerCase();
+          if (pollRes.ok && ct.startsWith('image/')) {
+            const buf = Buffer.from(await pollRes.arrayBuffer());
+            if (buf.byteLength > 2048) {
+              return {
+                url: pollUrl,
+                buffer: buf,
+                mimeType: ct.split(';')[0],
+                provider: 'Pollinations FLUX 3D CGI',
+              };
+            }
+          }
+        } catch {
+          // Proceed directly to Three.js PBR 3D World
+        }
+
+        return null;
+      };
+
+      // Helper: Animate the 3D CGI keyframe into a real AI 3D video clip using Free Wan 2.2 / Wan 2.1 HF Spaces
+      const generateFreeWan3dVideo = async (
+        keyframeBuf: Buffer,
+        keyframeMime: string,
+        motionPrompt: string
+      ): Promise<{ videoUrl: string; wanModelLabel: string } | null> => {
+        const ext = keyframeMime.includes('png')
+          ? 'png'
+          : keyframeMime.includes('jpeg') || keyframeMime.includes('jpg')
+            ? 'jpg'
+            : 'webp';
+
+        const wanSpaces: Array<{
+          host: string;
+          label: string;
+          buildArgs: (uploadedPath: string) => unknown[];
+        }> = [
+          {
+            host: 'zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space',
+            label: 'Wan 2.2 Fast AI Video',
+            buildArgs: (uploadedPath) => [
+              {
+                path: uploadedPath,
+                orig_name: `keyframe.${ext}`,
+                meta: { _type: 'gradio.FileData' },
+              },
+              motionPrompt,
+              4,
+              'blurry, static, low quality, flat 2d cartoon, distorted anatomy, text, watermark, subtitle',
+              3.0,
+              1.0,
+              1.0,
+              42,
+              true,
+            ],
+          },
+          {
+            host: 'multimodalart-wan2-1-fast.hf.space',
+            label: 'Wan 2.1 Fast AI Video',
+            buildArgs: (uploadedPath) => [
+              {
+                path: uploadedPath,
+                orig_name: `keyframe.${ext}`,
+                meta: { _type: 'gradio.FileData' },
+              },
+              motionPrompt,
+              genDims.h,
+              genDims.w,
+              'blurry, static, low quality, flat 2d cartoon, distorted, text, watermark, subtitle',
+              2.5,
+              1.0,
+              4,
+              42,
+              true,
+            ],
+          },
+        ];
+
+        for (const space of wanSpaces) {
+          try {
+            const fd = new FormData();
+            fd.append(
+              'files',
+              new Blob([new Uint8Array(keyframeBuf)], { type: keyframeMime }),
+              `keyframe.${ext}`
+            );
+            const upRes = await fetch(`https://${space.host}/gradio_api/upload`, {
+              method: 'POST',
+              headers: { ...hfAuthHeaders },
+              body: fd,
+              signal: AbortSignal.timeout(8000),
+            });
+            if (!upRes.ok) continue;
+            const upPaths = (await upRes.json()) as string[];
+            if (!Array.isArray(upPaths) || !upPaths[0]) continue;
+
+            const result = await callGradioSpace(
+              space.host,
+              'generate_video',
+              space.buildArgs(upPaths[0]),
+              24000
+            );
+            if (!result) continue;
+
+            // Gradio Video component output can be { video: { url } } or { url }
+            const first = result[0] as
+              | { url?: string; video?: { url?: string } }
+              | string
+              | undefined;
+            const rawVidUrl =
+              typeof first === 'string'
+                ? first
+                : first?.video?.url || first?.url || '';
+            if (typeof rawVidUrl === 'string' && rawVidUrl.startsWith('https://')) {
+              return {
+                videoUrl: rawVidUrl,
+                wanModelLabel: space.label,
+              };
+            }
+          } catch {
+            // Try next Wan space
+          }
+        }
+        return null;
+      };
+
+      // Step 1: Gemini 3D Animation Director crafts exact Unreal Engine 5 / Pixar CGI prompt, Wan 2.2 motion prompt,
+      // AND a full real-time Three.js PBR 3D World Specification tailored to the scene's exact subject!
       let modelUsed = PRIMARY_TEXT_MODEL;
       const response = await generateWithFreeTextModel((model, isFallback) => {
         modelUsed = model;
         return {
           model,
-          contents: `Create a vivid, modern editorial 2.5D animated vector scene (Kurzgesagt / Vox / Apple Keynote illustration aesthetic) that visually depicts the EXACT content of this narration in 3 parallax SVG layers.
+          contents: `Direct a realistic, theatrical 3D CGI animated film shot (Unreal Engine 5 / Pixar / Blender Cycles / Octane Render quality) depicting the EXACT content of this scene.
 
-Target Canvas: ${w} x ${h} (aspect ratio ${aspectRatio})
 Scene Title: ${sceneTitle}
 Exact Visual Subject: ${exactVisualSubject || sceneTitle}
 Director Visual Note: ${shotPrompt || sceneTitle}
 Exact Narration: "${narration || sceneTitle}"
 Color Mood: ${colorGrade}
+Aspect Ratio: ${aspectRatio}
 
-STRICT ILLUSTRATION REQUIREMENTS:
-1. Return THREE complete, valid standalone SVG strings with viewBox="0 0 ${w} ${h}" and xmlns="http://www.w3.org/2000/svg":
-   - backgroundSvg: Full-bleed illustrated environment filling 0,0 to ${w},${h} (rich multi-stop <linearGradient>/<radialGradient> sky/backdrop, atmospheric hills/horizon/skyline/ocean/nebula/interior walls, warm lighting glow).
-   - midgroundSvg: Transparent background! Draw the DETAILED HERO SUBJECT(S) of the exact narration right in the visual sweet spot (centered slightly above middle so subtitles at the bottom never cover it). Use 14 to 32 rich vector elements (<path>, <circle>, <ellipse>, <rect>, <polygon>, <g>, <defs> gradients) with highlights, depth shadows, and recognizable silhouettes matching "${exactVisualSubject || sceneTitle}".
-   - foregroundSvg: Transparent background! Draw depth-framing foreground silhouettes/details around the outer edges or lower corners (e.g., leaves, palm fronds, clouds, waves, glowing nodes, foreground ridge, soft bokeh orbs) so parallax motion creates genuine 3D depth.
-2. ZERO <text> elements inside any SVG! Do NOT write letters, labels, or numbers in the SVGs.
-3. ZERO external URLs, ZERO <image>, ZERO <script>, ZERO <foreignObject>. Use unique gradient IDs per layer (bgG1, midG1, fgG1, etc.).
-4. Choose the best motionStyle and animatedAccents matching the physical scene (e.g. 'water-ripples' for backwaters/ocean, 'sunbeams' for solar/nature, 'starfield' for space, 'wind-flow' for wind/flight, 'pulse-rings' for tech/energy, 'leaf-drift' for forests/hills, 'floating-sparks' for general warm cinema).`,
+Return strict JSON with:
+1. cgiImagePrompt: A vivid 35-55 word English 3D CGI render prompt for FLUX.1-schnell describing the EXACT physical subject, environment, 3D PBR textures, volumetric god-rays, subsurface lighting, realistic shadows, and 35mm cinema depth of field. MUST look like a real high-budget 3D animated movie frame (Unreal Engine 5 / Pixar / Octane Render). Explicitly forbid text, words, or watermarks.
+2. wanMotionPrompt: A concise 20-35 word English motion prompt for Wan 2.2 / Wan 2.1 AI Video describing realistic 3D camera movement (smooth dolly-in, crane-up, or slow orbit) and subtle physical world motion (flickering lanterns, shimmering water, drifting clouds, swaying trees, glowing particles, gentle character breath/motion).
+3. three3dSpec: Choose the MOST ACCURATE 3D PBR world archetype and cinema lighting for real-time Three.js 3D rendering:
+   - 'royal-palace': ancient/historical/mythology/temple/heritage/king/epic stories (sandstone & gold colonnade, domes, glowing brass oil lamps, reflective stone pool)
+   - 'nature-water': rivers, backwaters, ocean, boats, islands, tropical nature, rain
+   - 'futuristic-city': smart cities, architecture, skyline, transport, modern economy
+   - 'space-cosmos': space, planets, astronomy, rockets, cosmos, physics
+   - 'cyber-network': AI, software, neural networks, data, quantum tech, digital systems
+   - 'green-energy': solar, wind turbines, climate, sustainability, agriculture
+   - 'bio-science': medicine, DNA, biology, health, laboratory, chemistry
+   - 'mountain-journey': mountains, expeditions, travel, adventure, landscapes, heritage trails
+   - 'epic-battlefield-fire': dramatic conflict, fire, volcanic/intense mythic turning points, emotional drama
+   - 'cinematic-studio': executive briefings, biography, leadership, finance, abstract storytelling
+4. motionStyle, animatedAccents, palette (4 harmonious hex colors), and artDirectionNote (1 short sentence).`,
           config: {
             systemInstruction:
-              'You are a Lead 2.5D Motion-Graphics Illustrator & Art Director. Produce clean, artistic, richly shaded multi-layer SVG vector scenes that unmistakably illustrate the exact real-world subject in the user prompt. Output strict JSON only.',
+              'You are a Senior 3D CGI Film Director & Technical Art Lead for Unreal Engine 5 and Wan 2.2 AI Video. Translate any language narration (English, Malayalam, German, etc.) into razor-specific photorealistic 3D CGI prompts and Three.js PBR world parameters. Output strict JSON only.',
             ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
             responseMimeType: 'application/json',
             responseSchema: {
               type: Type.OBJECT,
               properties: {
-                backgroundSvg: { type: Type.STRING },
-                midgroundSvg: { type: Type.STRING },
-                foregroundSvg: { type: Type.STRING },
+                cgiImagePrompt: { type: Type.STRING },
+                wanMotionPrompt: { type: Type.STRING },
+                three3dSpec: {
+                  type: Type.OBJECT,
+                  properties: {
+                    archetype: {
+                      type: Type.STRING,
+                      enum: [
+                        'royal-palace',
+                        'nature-water',
+                        'futuristic-city',
+                        'space-cosmos',
+                        'cyber-network',
+                        'green-energy',
+                        'bio-science',
+                        'mountain-journey',
+                        'epic-battlefield-fire',
+                        'cinematic-studio',
+                      ],
+                    },
+                    lightingMood: {
+                      type: Type.STRING,
+                      enum: [
+                        'golden-hour',
+                        'twilight-glow',
+                        'night-neon',
+                        'sunlit-day',
+                        'dramatic-ember',
+                      ],
+                    },
+                    cameraRig: {
+                      type: Type.STRING,
+                      enum: ['dolly-in', 'orbit-hero', 'crane-reveal', 'flythrough', 'low-angle-pan'],
+                    },
+                    heroTitleHint: { type: Type.STRING },
+                    keyLightHex: { type: Type.STRING },
+                    rimLightHex: { type: Type.STRING },
+                    fogHex: { type: Type.STRING },
+                    groundHex: { type: Type.STRING },
+                    accentHex: { type: Type.STRING },
+                    waterReflective: { type: Type.BOOLEAN },
+                    particleStyle: {
+                      type: Type.STRING,
+                      enum: ['embers', 'dust-motes', 'stars', 'rain-sparks', 'fireflies', 'data-nodes'],
+                    },
+                  },
+                  required: [
+                    'archetype',
+                    'lightingMood',
+                    'cameraRig',
+                    'heroTitleHint',
+                    'keyLightHex',
+                    'rimLightHex',
+                    'fogHex',
+                    'groundHex',
+                    'accentHex',
+                    'waterReflective',
+                    'particleStyle',
+                  ],
+                },
                 motionStyle: {
                   type: Type.STRING,
                   enum: ['parallax-glide', 'hero-float', 'zoom-reveal', 'wave-drift', 'orbital-spin'],
@@ -1722,9 +2013,9 @@ STRICT ILLUSTRATION REQUIREMENTS:
                 artDirectionNote: { type: Type.STRING },
               },
               required: [
-                'backgroundSvg',
-                'midgroundSvg',
-                'foregroundSvg',
+                'cgiImagePrompt',
+                'wanMotionPrompt',
+                'three3dSpec',
                 'motionStyle',
                 'animatedAccents',
                 'palette',
@@ -1736,9 +2027,21 @@ STRICT ILLUSTRATION REQUIREMENTS:
       });
 
       const parsed = JSON.parse((response.text ?? '{}').trim()) as {
-        backgroundSvg?: string;
-        midgroundSvg?: string;
-        foregroundSvg?: string;
+        cgiImagePrompt?: string;
+        wanMotionPrompt?: string;
+        three3dSpec?: {
+          archetype?: string;
+          lightingMood?: string;
+          cameraRig?: string;
+          heroTitleHint?: string;
+          keyLightHex?: string;
+          rimLightHex?: string;
+          fogHex?: string;
+          groundHex?: string;
+          accentHex?: string;
+          waterReflective?: boolean;
+          particleStyle?: string;
+        };
         motionStyle?: string;
         animatedAccents?: string;
         palette?: { bgTop?: string; bgBottom?: string; accent?: string; highlight?: string };
@@ -1752,23 +2055,81 @@ STRICT ILLUSTRATION REQUIREMENTS:
         highlight: safeHex(parsed.palette?.highlight, '#fbbf24'),
       };
 
-      const fallbackBg = `<defs><linearGradient id="fbBg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${palette.bgTop}"/><stop offset="100%" stop-color="${palette.bgBottom}"/></linearGradient></defs><rect width="${w}" height="${h}" fill="url(#fbBg)"/><circle cx="${Math.round(w * 0.72)}" cy="${Math.round(h * 0.28)}" r="${Math.round(Math.min(w, h) * 0.16)}" fill="${palette.highlight}" opacity="0.22"/><path d="M0 ${Math.round(h * 0.72)} Q ${Math.round(w * 0.35)} ${Math.round(h * 0.56)} ${w} ${Math.round(h * 0.7)} L ${w} ${h} L 0 ${h} Z" fill="${palette.accent}" opacity="0.24"/>`;
-      const fallbackMid = `<circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.46)}" r="${Math.round(Math.min(w, h) * 0.18)}" fill="${palette.accent}" opacity="0.85"/><circle cx="${Math.round(w * 0.5)}" cy="${Math.round(h * 0.46)}" r="${Math.round(Math.min(w, h) * 0.11)}" fill="${palette.highlight}" opacity="0.9"/>`;
-      const fallbackFg = `<circle cx="${Math.round(w * 0.15)}" cy="${Math.round(h * 0.22)}" r="16" fill="${palette.highlight}" opacity="0.3"/><circle cx="${Math.round(w * 0.85)}" cy="${Math.round(h * 0.68)}" r="22" fill="${palette.accent}" opacity="0.25"/>`;
+      const three3dSpec = {
+        archetype: parsed.three3dSpec?.archetype || 'cinematic-studio',
+        lightingMood: parsed.three3dSpec?.lightingMood || 'golden-hour',
+        cameraRig: parsed.three3dSpec?.cameraRig || 'dolly-in',
+        heroTitleHint: (parsed.three3dSpec?.heroTitleHint || exactVisualSubject || sceneTitle).slice(
+          0,
+          120
+        ),
+        keyLightHex: safeHex(parsed.three3dSpec?.keyLightHex, '#ffd6a5'),
+        rimLightHex: safeHex(parsed.three3dSpec?.rimLightHex, palette.accent),
+        fogHex: safeHex(parsed.three3dSpec?.fogHex, palette.bgTop),
+        groundHex: safeHex(parsed.three3dSpec?.groundHex, '#1f2937'),
+        accentHex: safeHex(parsed.three3dSpec?.accentHex, palette.highlight),
+        waterReflective: Boolean(parsed.three3dSpec?.waterReflective),
+        particleStyle: parsed.three3dSpec?.particleStyle || 'dust-motes',
+      };
+
+      const cgiImagePrompt = (
+        parsed.cgiImagePrompt ||
+        `Photorealistic 3D animated cinema film still, Unreal Engine 5 and Pixar Octane Render, ${exactVisualSubject || sceneTitle}, volumetric god rays, physically based PBR materials, cinematic 35mm depth of field, rich realistic shadows, no text, no watermark`
+      ).slice(0, 520);
+
+      const wanMotionPrompt = (
+        parsed.wanMotionPrompt ||
+        `Smooth cinematic 3D camera dolly forward, gentle atmospheric lighting shift, realistic volumetric motion and reflections, Unreal Engine 5 3D animated film`
+      ).slice(0, 320);
+
+      // Step 2: Generate free 3D CGI keyframe (FLUX.1-schnell) & animate via free Wan 2.2 / Wan 2.1 AI Video
+      let cgiKeyframeUrl: string | undefined;
+      let wanVideoUrl: string | undefined;
+      let renderMode: 'wan-video' | 'cgi-3d-depth' | 'threejs-3d-pbr' = 'threejs-3d-pbr';
+      let engineLabel = 'Three.js Real-Time 3D PBR Cinema';
+
+      const keyframe = await generateFree3dCgiKeyframe(cgiImagePrompt);
+      if (keyframe) {
+        cgiKeyframeUrl = `/api/media/proxy?url=${encodeURIComponent(keyframe.url)}`;
+        renderMode = 'cgi-3d-depth';
+        engineLabel = `${keyframe.provider} + WebGL 3D Depth`;
+
+        if (!skipRemoteVideo) {
+          const wanResult = await generateFreeWan3dVideo(
+            keyframe.buffer,
+            keyframe.mimeType,
+            wanMotionPrompt
+          );
+          if (wanResult?.videoUrl) {
+            wanVideoUrl = `/api/media/proxy?url=${encodeURIComponent(wanResult.videoUrl)}`;
+            renderMode = 'wan-video';
+            engineLabel = `${wanResult.wanModelLabel} (3D CGI)`;
+          }
+        }
+      }
 
       res.json({
         animatedMedia: {
-          backgroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.backgroundSvg || '', fallbackBg),
-          midgroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.midgroundSvg || '', fallbackMid),
-          foregroundSvgDataUrl: sanitizeSvgToDataUrl(parsed.foregroundSvg || '', fallbackFg),
+          renderMode,
+          wanVideoUrl,
+          cgiKeyframeUrl,
+          three3dSpec,
+          wanMotionPrompt,
+          cgiImagePrompt,
           motionStyle: parsed.motionStyle || 'parallax-glide',
           animatedAccents: parsed.animatedAccents || 'floating-sparks',
           palette,
           artDirectionNote: (
             parsed.artDirectionNote ||
-            `Custom 3-layer AI vector animation depicting ${exactVisualSubject || sceneTitle}.`
+            `Realistic 3D animated scene depicting ${exactVisualSubject || sceneTitle}.`
           ).slice(0, 180),
-          modelUsed,
+          modelUsed:
+            renderMode === 'wan-video'
+              ? `${engineLabel} + ${modelUsed}`
+              : renderMode === 'cgi-3d-depth'
+                ? `${engineLabel} + ${modelUsed}`
+                : `Three.js 3D PBR + ${modelUsed}`,
+          engineLabel,
         },
       });
     } catch (err) {
@@ -1892,6 +2253,7 @@ STRICT ILLUSTRATION REQUIREMENTS:
         scenes = [],
         language = 'en',
         aspectRatio = '16:9',
+        videoStyle = 'realistic',
       }: {
         projectTitle?: string;
         scenes?: Array<{
@@ -1902,11 +2264,13 @@ STRICT ILLUSTRATION REQUIREMENTS:
           actualAudioDurationSec?: number;
           hasAudio?: boolean;
           mediaKind?: string;
+          hasAnimatedMedia?: boolean;
           cameraMotion?: string;
           overlayStyle?: string;
         }>;
         language?: string;
         aspectRatio?: string;
+        videoStyle?: 'realistic' | 'animated';
       } = req.body ?? {};
 
       if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -1917,6 +2281,7 @@ STRICT ILLUSTRATION REQUIREMENTS:
       const langKey = resolveLanguage(language);
       const langMeta = LANGUAGE_META[langKey];
       const safeAspect = ['16:9', '9:16', '1:1', '4:5'].includes(aspectRatio) ? aspectRatio : '16:9';
+      const isAnimatedMode = videoStyle === 'animated';
 
       const totalWords = scenes.reduce(
         (sum, s) => sum + (s.narration?.trim().split(/\s+/).filter(Boolean).length || 0),
@@ -1930,33 +2295,38 @@ STRICT ILLUSTRATION REQUIREMENTS:
       const averageWpm =
         totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : langMeta.wpmTarget;
       const audioReadyCount = scenes.filter((s) => s.hasAudio).length;
-      const realFootageCount = scenes.filter(
-        (s) => s.mediaKind === 'video' || s.mediaKind === 'animated-image'
-      ).length;
+      const readyVisualCount = isAnimatedMode
+        ? scenes.filter((s) => Boolean(s.hasAnimatedMedia)).length
+        : scenes.filter((s) => s.mediaKind === 'video' || s.mediaKind === 'animated-image').length;
+
+      const visualModeLabel = isAnimatedMode
+        ? 'Realistic 3D Animated Scenes (Wan 2.2 / 3D CGI / PBR)'
+        : 'Real HD Footage / Photography';
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Perform a structured film Quality Review for this AI-directed full-screen cinema video.
+        contents: `Perform a structured film Quality Review for this AI-directed full-screen ${isAnimatedMode ? 'realistic 3D animated' : 'realistic cinema'} video.
 
 Project: ${projectTitle || 'Untitled Video'}
+Output Mode: ${isAnimatedMode ? 'Realistic 3D Animated Video (Wan 2.2 / FLUX 3D CGI / Three.js 3D PBR)' : 'Realistic HD Cinema'}
 Output Language: ${langMeta.name} (natural target cadence ~${langMeta.wpmTarget} WPM)
 Video Aspect Ratio: ${safeAspect}
 Total Scenes: ${scenes.length}
 Measured Duration: ${totalDurationSec}s
 Measured Voiceover Pace: ${averageWpm} words per minute
 Scenes with Synthesized WAV Voiceover: ${audioReadyCount}/${scenes.length}
-Scenes with Real HD Footage / Photography: ${realFootageCount}/${scenes.length}
+Scenes with ${visualModeLabel}: ${readyVisualCount}/${scenes.length}
 
 Scene Breakdown:
 ${scenes
   .map(
     (s) =>
-      `Scene ${s.sceneNumber} (${s.title}) | Footage: ${s.mediaKind || 'video'} | Camera: ${s.cameraMotion || 'dolly-in'} | Overlay: ${s.overlayStyle || 'lower-third'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
+      `Scene ${s.sceneNumber} (${s.title}) | Visual: ${isAnimatedMode ? (s.hasAnimatedMedia ? 'animated-2.5d' : 'missing-animation') : s.mediaKind || 'procedural'} | Camera: ${s.cameraMotion || 'dolly-in'} | Overlay: ${s.overlayStyle || 'lower-third'} | Duration: ${s.actualAudioDurationSec || s.estimatedDurationSec}s\nNarration: "${s.narration}"`
   )
   .join('\n\n')}
 
 Evaluate exactly three checks:
-1. id: "footage-continuity" (HD Footage Relevance & Visual Continuity across ${realFootageCount}/${scenes.length} real media scenes)
+1. id: "footage-continuity" (${isAnimatedMode ? `Animated Art Continuity across ${readyVisualCount}/${scenes.length} illustrated scenes` : `HD Footage Relevance & Visual Continuity across ${readyVisualCount}/${scenes.length} real media scenes`})
 2. id: "narration" (Voiceover Clarity & Documentary Pacing in ${langMeta.name} at ${averageWpm} WPM)
 3. id: "cinematography" (Shot Variety, Camera Movement & ${safeAspect} Composition Balance)
 

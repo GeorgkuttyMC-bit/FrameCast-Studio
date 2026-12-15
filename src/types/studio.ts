@@ -150,10 +150,66 @@ export type AnimatedMotionStyle =
   | 'wave-drift'
   | 'orbital-spin';
 
+export type Three3DArchetype =
+  | 'royal-palace'
+  | 'nature-water'
+  | 'futuristic-city'
+  | 'space-cosmos'
+  | 'cyber-network'
+  | 'green-energy'
+  | 'bio-science'
+  | 'mountain-journey'
+  | 'epic-battlefield-fire'
+  | 'cinematic-studio';
+
+export type Three3DLightingMood =
+  | 'golden-hour'
+  | 'twilight-glow'
+  | 'night-neon'
+  | 'sunlit-day'
+  | 'dramatic-ember';
+
+export type Three3DCameraRig =
+  | 'dolly-in'
+  | 'orbit-hero'
+  | 'crane-reveal'
+  | 'flythrough'
+  | 'low-angle-pan';
+
+export type Three3DParticleStyle =
+  | 'embers'
+  | 'dust-motes'
+  | 'stars'
+  | 'rain-sparks'
+  | 'fireflies'
+  | 'data-nodes';
+
+export interface Three3DSceneSpec {
+  archetype: Three3DArchetype;
+  lightingMood: Three3DLightingMood;
+  cameraRig: Three3DCameraRig;
+  heroTitleHint: string;
+  keyLightHex: string;
+  rimLightHex: string;
+  fogHex: string;
+  groundHex: string;
+  accentHex: string;
+  waterReflective: boolean;
+  particleStyle: Three3DParticleStyle;
+}
+
+export type AnimatedRenderMode = 'wan-video' | 'cgi-3d-depth' | 'threejs-3d-pbr';
+
 export interface AnimatedSceneAsset {
-  backgroundSvgDataUrl: string;
-  midgroundSvgDataUrl: string;
-  foregroundSvgDataUrl: string;
+  renderMode?: AnimatedRenderMode;
+  wanVideoUrl?: string;
+  cgiKeyframeUrl?: string;
+  three3dSpec?: Three3DSceneSpec;
+  wanMotionPrompt?: string;
+  cgiImagePrompt?: string;
+  backgroundSvgDataUrl?: string;
+  midgroundSvgDataUrl?: string;
+  foregroundSvgDataUrl?: string;
   motionStyle: AnimatedMotionStyle;
   animatedAccents: AnimatedAccentType;
   palette: {
@@ -164,7 +220,19 @@ export interface AnimatedSceneAsset {
   };
   artDirectionNote: string;
   modelUsed: string;
+  engineLabel?: string;
   loading?: boolean;
+}
+
+export function isAnimatedSceneReady(anim?: AnimatedSceneAsset): boolean {
+  return Boolean(
+    anim &&
+      !anim.loading &&
+      (anim.wanVideoUrl ||
+        anim.cgiKeyframeUrl ||
+        anim.three3dSpec?.archetype ||
+        anim.midgroundSvgDataUrl)
+  );
 }
 
 export interface SceneVisualAsset {

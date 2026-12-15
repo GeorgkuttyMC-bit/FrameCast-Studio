@@ -1,7 +1,18 @@
-import { AlertTriangle, CheckCircle2, Download, Film, Layers, Loader2, RefreshCw } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  Film,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Wrench,
+} from 'lucide-react';
 import { ExportedVideoResult, ExportProgress } from '../engine/videoComposer';
 import {
   getVideoDimensions,
+  isAnimatedSceneReady,
+  QualityCheckItem,
   QualityReviewResult,
   StoryboardScene,
   VIDEO_LANGUAGE_OPTIONS,
@@ -22,8 +33,13 @@ interface ExportAndReviewPanelProps {
   onGenerateAnimatedVideo: () => void;
   qualityReview: QualityReviewResult | null;
   isReviewLoading: boolean;
+  isApplyingQualityFixes: boolean;
+  fixingCheckId: QualityCheckItem['id'] | 'all' | null;
+  qualityFixProgress: string | null;
+  appliedPolishScenes: number[];
   onRunQualityReview: () => void;
   onApplyScriptPolish: (sceneNumber: number, revisedNarration: string) => void;
+  onApplyQualityFixes: (targetScope: QualityCheckItem['id'] | 'all', autoRenderAfter?: boolean) => void;
   exportProgress: ExportProgress | null;
   exportedVideo: ExportedVideoResult | null;
   exportError: string | null;
@@ -51,8 +67,13 @@ export function ExportAndReviewPanel({
   onGenerateAnimatedVideo,
   qualityReview,
   isReviewLoading,
+  isApplyingQualityFixes,
+  fixingCheckId,
+  qualityFixProgress,
+  appliedPolishScenes,
   onRunQualityReview,
   onApplyScriptPolish,
+  onApplyQualityFixes,
   exportProgress,
   exportedVideo,
   exportError,
@@ -89,7 +110,7 @@ export function ExportAndReviewPanel({
       s.visual.bRollMedia?.mediaKind !== 'procedural'
   ).length;
   const animatedReadyCount = scenes.filter((s) =>
-    Boolean(s.visual.animatedMedia?.midgroundSvgDataUrl)
+    isAnimatedSceneReady(s.visual.animatedMedia)
   ).length;
   const allAnimatedReady = animatedReadyCount === scenes.length && scenes.length > 0;
   const isExporting = Boolean(exportProgress && exportProgress.phase !== 'done');
@@ -205,10 +226,10 @@ export function ExportAndReviewPanel({
               </div>
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  Option 2 · AI Animated Video MP4 (Free AI Tools)
+                  Option 2 · Realistic 3D Animated MP4 (Wan 2.2 / Free 3D AI)
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  Bespoke 3-layer 2.5D illustrated scenes generated per beat with free-tier Gemini 4 Hydrogen, animated at 60fps with parallax & atmospheric effects.
+                  Photorealistic 3D animated video powered by free Wan 2.2 / Wan 2.1 AI Video, FLUX.1 3D CGI depth parallax, and real-time Three.js PBR 3D worlds.
                 </p>
               </div>
             </div>
@@ -219,7 +240,7 @@ export function ExportAndReviewPanel({
                   : 'text-slate-600 bg-white border-slate-200'
               }`}
             >
-              {animatedReadyCount}/{scenes.length} animated
+              {animatedReadyCount}/{scenes.length} 3D ready
             </span>
           </div>
 
@@ -232,7 +253,7 @@ export function ExportAndReviewPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <span className="text-[11px] text-slate-500">
-              Free Gemini 4 Hydrogen / 3.5 Flash Lite + Gemini 3.8 TTS
+              Free Wan 2.2 / Wan 2.1 + FLUX 3D CGI + Three.js PBR + Gemini 3.8 TTS
             </span>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +271,7 @@ export function ExportAndReviewPanel({
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${isGeneratingAnimation ? 'animate-spin' : ''}`}
                     />
-                    <span>Regenerate</span>
+                    <span>Regenerate 3D</span>
                   </button>
                   <button
                     type="button"
@@ -263,7 +284,7 @@ export function ExportAndReviewPanel({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Layers className="w-3.5 h-3.5" />
-                    <span>Render Animated MP4</span>
+                    <span>Render 3D Animated MP4</span>
                   </button>
                 </>
               ) : (
@@ -283,8 +304,8 @@ export function ExportAndReviewPanel({
                   )}
                   <span>
                     {isGeneratingAnimation
-                      ? 'Generating Animation…'
-                      : 'Generate Animated Video (Free AI)'}
+                      ? 'Generating 3D Video…'
+                      : 'Generate 3D Animated Video (Wan AI)'}
                   </span>
                 </button>
               )}
@@ -301,7 +322,7 @@ export function ExportAndReviewPanel({
             {getVideoDimensions(aspectRatio).width} × {getVideoDimensions(aspectRatio).height}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            {videoStyle === 'animated' ? 'AI Animated 2.5D · 30 fps' : 'Realistic HD Cinema · 30 fps'}
+            {videoStyle === 'animated' ? 'Realistic 3D Animated · 30 fps' : 'Realistic HD Cinema · 30 fps'}
           </div>
         </div>
 
@@ -342,7 +363,7 @@ export function ExportAndReviewPanel({
             <div>
               <h2 className="text-base font-semibold text-slate-900">
                 {exportedVideo?.videoStyle === 'animated'
-                  ? 'AI Animated Video Output (MP4)'
+                  ? 'Realistic 3D Animated Video Output (MP4)'
                   : 'Realistic Cinema Video Output (MP4)'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -357,7 +378,7 @@ export function ExportAndReviewPanel({
               >
                 <Download className="w-4 h-4" />
                 <span>
-                  Download {exportedVideo.videoStyle === 'animated' ? 'Animated' : 'Cinema'} MP4 (
+                  Download {exportedVideo.videoStyle === 'animated' ? '3D Animated' : 'Cinema'} MP4 (
                   {formatBytes(exportedVideo.sizeBytes)})
                 </span>
               </a>
@@ -391,7 +412,7 @@ export function ExportAndReviewPanel({
                 />
               </div>
               <div className="text-xs text-slate-500">
-                Style: {exportedVideo.videoStyle === 'animated' ? 'AI Animated 2.5D' : 'Realistic HD Cinema'} · Format:{' '}
+                Style: {exportedVideo.videoStyle === 'animated' ? 'Realistic 3D Animated (Wan / CGI / PBR)' : 'Realistic HD Cinema'} · Format:{' '}
                 {exportedVideo.mimeType} (.mp4) · Size: {formatBytes(exportedVideo.sizeBytes)} ·{' '}
                 {exportedVideo.encoderLabel}
               </div>
@@ -408,23 +429,54 @@ export function ExportAndReviewPanel({
               Quality Director Agent — Gemini Cinema Validation
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Audits HD footage continuity, documentary voiceover pacing (WPM), and cinematography balance across all scenes.
+              Audits visual continuity, voiceover pacing (WPM), and cinematography—apply suggested fixes and re-render your MP4 in one click.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onRunQualityReview}
-            disabled={isReviewLoading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isReviewLoading ? 'animate-spin' : ''}`} />
-            <span>{isReviewLoading ? 'Reviewing…' : 'Re-Run Validation'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {qualityReview &&
+              (qualityReview.overallVerdict !== 'ready' ||
+                qualityReview.checks.some((c) => c.status === 'attention') ||
+                (qualityReview.suggestedScriptPolish?.length ?? 0) > 0) && (
+                <button
+                  type="button"
+                  onClick={() => onApplyQualityFixes('all', true)}
+                  disabled={isApplyingQualityFixes || isExporting || isGeneratingAnimation}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  {isApplyingQualityFixes && fixingCheckId === 'all' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wrench className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isApplyingQualityFixes && fixingCheckId === 'all'
+                      ? 'Applying Fixes & Re-Rendering…'
+                      : 'Apply All Changes & Re-Render Video'}
+                  </span>
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={onRunQualityReview}
+              disabled={isReviewLoading || isApplyingQualityFixes}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isReviewLoading ? 'animate-spin' : ''}`} />
+              <span>{isReviewLoading ? 'Reviewing…' : 'Re-Run Validation'}</span>
+            </button>
+          </div>
         </div>
+
+        {isApplyingQualityFixes && qualityFixProgress && (
+          <div className="flex items-center gap-2.5 text-xs font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded-lg px-4 py-3">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+            <span>{qualityFixProgress}</span>
+          </div>
+        )}
 
         {!qualityReview && !isReviewLoading && (
           <p className="text-sm text-slate-500">
-            Click &ldquo;Re-Run Validation&rdquo; to audit footage continuity, narration pace, and cinematography.
+            Click &ldquo;Re-Run Validation&rdquo; to audit visual continuity, narration pace, and cinematography.
           </p>
         )}
 
@@ -447,58 +499,130 @@ export function ExportAndReviewPanel({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {qualityReview.checks.map((check) => (
-                <div
-                  key={check.id}
-                  className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-slate-50/50"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      {check.status === 'passed' ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                      )}
-                      <h3 className="text-sm font-semibold text-slate-900">{check.title}</h3>
+              {qualityReview.checks.map((check) => {
+                const isFixingThis = isApplyingQualityFixes && fixingCheckId === check.id;
+                const fixLabel =
+                  check.id === 'footage-continuity'
+                    ? videoStyle === 'animated'
+                      ? 'Generate Animated Visuals & Re-Render'
+                      : 'Replace Placeholders & Re-Render'
+                    : check.id === 'narration'
+                      ? 'Fix Pacing, Re-Voice & Re-Render'
+                      : 'Balance Shots & Re-Render';
+
+                return (
+                  <div
+                    key={check.id}
+                    className={`border rounded-xl p-4 flex flex-col justify-between gap-3 ${
+                      check.status === 'attention'
+                        ? 'border-amber-200 bg-amber-50/30'
+                        : 'border-slate-200 bg-slate-50/50'
+                    }`}
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {check.status === 'passed' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                          )}
+                          <h3 className="text-sm font-semibold text-slate-900">{check.title}</h3>
+                        </div>
+                      </div>
+                      <div className="font-mono text-xs text-slate-600 tabular-nums">
+                        {check.metricLabel} · {check.status === 'passed' ? 'Passed' : 'Attention'}
+                      </div>
+                      <p className="text-xs text-slate-700 leading-relaxed">{check.summary}</p>
+                      <p className="text-xs text-slate-500 leading-relaxed">{check.recommendation}</p>
                     </div>
+
+                    {check.status === 'attention' && (
+                      <button
+                        type="button"
+                        onClick={() => onApplyQualityFixes(check.id, true)}
+                        disabled={isApplyingQualityFixes || isExporting || isGeneratingAnimation}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 disabled:opacity-50 rounded-lg transition-colors"
+                      >
+                        {isFixingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Wrench className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isFixingThis ? 'Applying & Rendering…' : fixLabel}</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="font-mono text-xs text-slate-600 tabular-nums">
-                    {check.metricLabel} · {check.status === 'passed' ? 'Passed' : 'Attention'}
-                  </div>
-                  <p className="text-xs text-slate-700 leading-relaxed">{check.summary}</p>
-                  <p className="text-xs text-slate-500 leading-relaxed">{check.recommendation}</p>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {qualityReview.suggestedScriptPolish && qualityReview.suggestedScriptPolish.length > 0 && (
               <div className="pt-4 border-t border-slate-100 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Suggested Narration Improvements
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Suggested Narration Improvements
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => onApplyQualityFixes('narration', true)}
+                    disabled={isApplyingQualityFixes || isExporting || isGeneratingAnimation}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    {isApplyingQualityFixes && fixingCheckId === 'narration' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Film className="w-3.5 h-3.5" />
+                    )}
+                    <span>Apply All Narration & Re-Render Video</span>
+                  </button>
+                </div>
+
                 <div className="space-y-3">
-                  {qualityReview.suggestedScriptPolish.map((item, idx) => (
-                    <div
-                      key={`${item.sceneNumber}-${idx}`}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border border-slate-200 rounded-lg bg-white"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="text-xs text-slate-500">
-                          Scene 0{item.sceneNumber} · {item.reason}
-                        </div>
-                        <p className="text-sm text-slate-800">&ldquo;{item.revisedNarration}&rdquo;</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onApplyScriptPolish(item.sceneNumber, item.revisedNarration)
-                        }
-                        className="px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                  {qualityReview.suggestedScriptPolish.map((item, idx) => {
+                    const matchedScene = scenes.find((s) => s.sceneNumber === item.sceneNumber);
+                    const isVoicing = Boolean(matchedScene?.audioLoading);
+                    const isApplied = appliedPolishScenes.includes(item.sceneNumber);
+
+                    return (
+                      <div
+                        key={`${item.sceneNumber}-${idx}`}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border border-slate-200 rounded-lg bg-white"
                       >
-                        Apply & Re-Voice
-                      </button>
-                    </div>
-                  ))}
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-xs text-slate-500">
+                            Scene 0{item.sceneNumber} · {item.reason}
+                          </div>
+                          <p className="text-sm text-slate-800">&ldquo;{item.revisedNarration}&rdquo;</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onApplyScriptPolish(item.sceneNumber, item.revisedNarration)
+                          }
+                          disabled={isVoicing || isApplyingQualityFixes}
+                          className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                            isApplied
+                              ? 'text-emerald-700 bg-emerald-50 border border-emerald-200'
+                              : 'text-blue-700 bg-blue-50 hover:bg-blue-100'
+                          }`}
+                        >
+                          {isVoicing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : isApplied ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : null}
+                          <span>
+                            {isVoicing
+                              ? 'Re-Voicing…'
+                              : isApplied
+                                ? 'Applied'
+                                : 'Apply & Re-Voice'}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

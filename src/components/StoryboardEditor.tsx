@@ -4,6 +4,7 @@ import {
   CameraMotionType,
   CinemaColorGrade,
   CinemaOverlayStyle,
+  isAnimatedSceneReady,
   StoryboardScene,
   VideoOutputStyle,
 } from '../types/studio';
@@ -87,7 +88,7 @@ export function StoryboardEditor({
           const isScouting = bRollLoadingSceneId === scene.id;
           const isAnimating = animLoadingSceneId === scene.id;
           const thumbUrl = bRoll?.posterUrl || bRoll?.imageUrl;
-          const showAnimPreview = videoStyle === 'animated' && Boolean(anim?.midgroundSvgDataUrl);
+          const showAnimPreview = videoStyle === 'animated' && isAnimatedSceneReady(anim);
 
           return (
             <article
@@ -180,29 +181,53 @@ export function StoryboardEditor({
                 <div className="lg:col-span-3 space-y-2">
                   <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-900 border border-slate-200">
                     {showAnimPreview && anim ? (
-                      <>
-                        {anim.backgroundSvgDataUrl && (
-                          <img
-                            src={anim.backgroundSvgDataUrl}
-                            alt={`${scene.title} animated background`}
-                            className="absolute inset-0 w-full h-full object-cover"
-                          />
-                        )}
-                        {anim.midgroundSvgDataUrl && (
+                      anim.wanVideoUrl ? (
+                        <video
+                          src={anim.wanVideoUrl}
+                          poster={anim.cgiKeyframeUrl}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : anim.cgiKeyframeUrl ? (
+                        <img
+                          src={anim.cgiKeyframeUrl}
+                          alt={`${scene.title} 3D CGI keyframe`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : anim.midgroundSvgDataUrl ? (
+                        <>
+                          {anim.backgroundSvgDataUrl && (
+                            <img
+                              src={anim.backgroundSvgDataUrl}
+                              alt={`${scene.title} animated background`}
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                          )}
                           <img
                             src={anim.midgroundSvgDataUrl}
                             alt={`${scene.title} animated subject`}
                             className="absolute inset-0 w-full h-full object-cover"
                           />
-                        )}
-                        {anim.foregroundSvgDataUrl && (
-                          <img
-                            src={anim.foregroundSvgDataUrl}
-                            alt={`${scene.title} animated foreground`}
-                            className="absolute inset-0 w-full h-full object-cover"
-                          />
-                        )}
-                      </>
+                        </>
+                      ) : (
+                        <div
+                          className="w-full h-full flex flex-col items-center justify-center p-3 text-center"
+                          style={{
+                            background: `linear-gradient(135deg, ${anim.palette.bgTop}, ${anim.palette.bgBottom})`,
+                          }}
+                        >
+                          <span className="text-[11px] font-semibold text-white/90 capitalize">
+                            3D World: {(anim.three3dSpec?.archetype || 'cinematic-studio').replace(/-/g, ' ')}
+                          </span>
+                          <span className="text-[10px] text-white/70 mt-0.5 capitalize">
+                            {(anim.three3dSpec?.lightingMood || 'golden-hour').replace(/-/g, ' ')} ·{' '}
+                            {anim.three3dSpec?.cameraRig || 'dolly-in'}
+                          </span>
+                        </div>
+                      )
                     ) : thumbUrl ? (
                       <img
                         src={thumbUrl}
@@ -211,12 +236,16 @@ export function StoryboardEditor({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                        {videoStyle === 'animated' ? 'AI Animated Scene' : 'HD Cinema Shot'}
+                        {videoStyle === 'animated' ? '3D AI Animated Scene' : 'HD Cinema Shot'}
                       </div>
                     )}
                     <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/75 text-white rounded">
                       {showAnimPreview
-                        ? 'AI ANIMATED 2.5D'
+                        ? anim?.renderMode === 'wan-video'
+                          ? 'WAN 3D AI VIDEO'
+                          : anim?.renderMode === 'cgi-3d-depth'
+                            ? '3D CGI DEPTH'
+                            : 'THREE.JS 3D PBR'
                         : bRoll?.mediaKind === 'video'
                           ? 'HD VIDEO'
                           : 'HD PHOTO'}

@@ -169,9 +169,9 @@ export function StudioComposerPanel({
                 }`}
               />
               <div className="min-w-0">
-                <div className="text-xs font-semibold">AI Animated Video</div>
+                <div className="text-xs font-semibold">Realistic 3D Animated Video</div>
                 <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  Free Gemini 3-layer 2.5D motion scenes
+                  Free Wan 2.2 / FLUX 3D CGI & Three.js PBR
                 </div>
               </div>
             </button>

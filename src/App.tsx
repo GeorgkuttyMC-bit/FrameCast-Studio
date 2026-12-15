@@ -17,10 +17,13 @@ import {
   AgentStageState,
   AnimatedSceneAsset,
   BRollMediaAsset,
+  CameraMotionType,
   CinemaColorGrade,
   CinemaOverlayStyle,
   ContentAnalysisResult,
   getVideoDimensions,
+  isAnimatedSceneReady,
+  QualityCheckItem,
   QualityReviewResult,
   SavedProjectSummary,
   StoryboardScene,
@@ -195,6 +198,10 @@ export default function App() {
   // Quality review & export state
   const [qualityReview, setQualityReview] = useState<QualityReviewResult | null>(null);
   const [isReviewLoading, setIsReviewLoading] = useState(false);
+  const [isApplyingQualityFixes, setIsApplyingQualityFixes] = useState(false);
+  const [fixingCheckId, setFixingCheckId] = useState<QualityCheckItem['id'] | 'all' | null>(null);
+  const [qualityFixProgress, setQualityFixProgress] = useState<string | null>(null);
+  const [appliedPolishScenes, setAppliedPolishScenes] = useState<number[]>([]);
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [exportedVideo, setExportedVideo] = useState<ExportedVideoResult | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -248,13 +255,18 @@ export default function App() {
 
   // Run Quality Director Review Agent
   const runQualityReview = useCallback(
-    async (currentTitle: string, currentScenes: StoryboardScene[]) => {
+    async (
+      currentTitle: string,
+      currentScenes: StoryboardScene[],
+      overrideStyle?: VideoOutputStyle
+    ) => {
       if (currentScenes.length === 0) return;
+      const effectiveStyle = overrideStyle ?? videoStyle;
       const t0 = performance.now();
       setIsReviewLoading(true);
       updateStage('quality-review', {
         status: 'running',
-        detail: 'Auditing HD footage continuity, narration WPM pacing, and cinematography…',
+        detail: 'Auditing visual continuity, narration WPM pacing, and cinematography…',
       });
       try {
         const review = await postJson<QualityReviewResult>('/api/agents/quality-review', {
@@ -267,13 +279,16 @@ export default function App() {
             actualAudioDurationSec: s.actualAudioDurationSec,
             hasAudio: Boolean(s.audioDataUrl),
             mediaKind: s.visual.bRollMedia?.mediaKind || 'procedural',
+            hasAnimatedMedia: isAnimatedSceneReady(s.visual.animatedMedia),
             cameraMotion: s.visual.cameraMotion,
             overlayStyle: s.visual.overlayStyle,
           })),
           language,
           aspectRatio,
+          videoStyle: effectiveStyle,
         });
         setQualityReview(review);
+        setAppliedPolishScenes([]);
         updateStage('quality-review', {
           status: 'done',
           durationMs: performance.now() - t0,
@@ -286,7 +301,7 @@ export default function App() {
         setIsReviewLoading(false);
       }
     },
-    [updateStage, language, aspectRatio]
+    [updateStage, language, aspectRatio, videoStyle]
   );
 
   // Full 7-Stage Cinema Multi-Agent Pipeline Orchestrator
@@ -307,10 +322,10 @@ export default function App() {
         if (s.id === 'visual-assets' && videoStyle === 'animated') {
           return {
             ...s,
-            label: '4A. AI Animation Art Director',
-            agentGroup: '3-Layer 2.5D Vector Studio',
-            modelLabel: 'gemini-4-hydrogen / gemini-3.5-flash-lite (Free)',
-            detail: 'Generates bespoke 3-layer 2.5D animated vector scenes for each beat.',
+            label: '4A. 3D AI Animation Director',
+            agentGroup: 'Wan 2.2 / FLUX 3D CGI / Three.js PBR',
+            modelLabel: 'Wan 2.2 + FLUX.1 + Gemini 4 (Free)',
+            detail: 'Generates realistic 3D animated scenes using free Wan 2.2/2.1, FLUX 3D CGI, and real-time Three.js PBR worlds.',
           };
         }
         return s;
@@ -539,7 +554,7 @@ export default function App() {
         setScenes([...sceneDrafts]);
         updateStage('visual-assets', {
           status: 'running',
-          detail: `Illustrated ${footageDone}/${sceneDrafts.length} bespoke 3-layer 2.5D animated scenes…`,
+          detail: `Rendered ${footageDone}/${sceneDrafts.length} realistic 3D animated scenes (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…`,
         });
       };
 
@@ -555,7 +570,7 @@ export default function App() {
           updateStage('visual-assets', {
             status: 'done',
             durationMs: performance.now() - t4Footage,
-            detail: `Generated ${animatedHits}/${sceneDrafts.length} bespoke 3-layer 2.5D animated vector scenes with free-tier Gemini.`,
+            detail: `Generated ${animatedHits}/${sceneDrafts.length} realistic 3D animated scenes (Wan 2.2 / FLUX 3D CGI / Three.js PBR).`,
           });
         } else {
           // Sequential curation guarantees zero repeated photos/videos across adjacent scenes while running in parallel with TTS
@@ -726,10 +741,13 @@ export default function App() {
     }
   };
 
-  const handleApplyScriptPolish = (sceneNumber: number, revisedNarration: string) => {
+  const handleApplyScriptPolish = async (sceneNumber: number, revisedNarration: string) => {
     const target = scenes.find((s) => s.sceneNumber === sceneNumber);
     if (!target) return;
-    handleRegenerateSceneVoice(target.id, revisedNarration);
+    await handleRegenerateSceneVoice(target.id, revisedNarration);
+    setAppliedPolishScenes((prev) =>
+      prev.includes(sceneNumber) ? prev : [...prev, sceneNumber]
+    );
   };
 
   const handleRegenerateSceneBRoll = async (sceneId: string) => {
@@ -786,14 +804,14 @@ export default function App() {
     }
   };
 
-  // Generate bespoke 3-layer 2.5D animated vector artwork for all existing scenes using free-tier Gemini
+  // Generate realistic 3D animated scenes (Wan 2.2/2.1 AI Video + FLUX 3D CGI + Three.js PBR)
   const generateAnimatedScenesForList = async (
     targetScenes: StoryboardScene[]
   ): Promise<StoryboardScene[]> => {
     if (targetScenes.length === 0) return targetScenes;
     setIsGeneratingAnimation(true);
     setAnimationProgressText(
-      `Illustrating 0/${targetScenes.length} animated scenes with free-tier Gemini…`
+      `Generating 0/${targetScenes.length} realistic 3D scenes (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…`
     );
     const working: StoryboardScene[] = [...targetScenes];
     let doneCount = 0;
@@ -828,8 +846,9 @@ export default function App() {
       }
       doneCount += 1;
       setScenes([...working]);
+      const latestEngine = working[idx]?.visual.animatedMedia?.engineLabel || '3D AI Engine';
       setAnimationProgressText(
-        `Illustrated ${doneCount}/${working.length} 3-layer animated scenes (Gemini Free AI)…`
+        `Generated ${doneCount}/${working.length} 3D scenes (${latestEngine})…`
       );
     };
 
@@ -897,28 +916,34 @@ export default function App() {
     }
   };
 
-  // Full HD Video Render + MP4 Export (supports both Realistic HD Cinema and AI Animated Video)
-  const handleRenderFinalVideo = async (overrideStyle?: VideoOutputStyle) => {
-    if (scenes.length === 0) return;
+  // Full HD Video Render + Instagram-Ready MP4 Export (supports both Realistic HD Cinema and AI Animated Video)
+  const handleRenderFinalVideo = async (
+    overrideStyle?: VideoOutputStyle,
+    scenesOverride?: StoryboardScene[]
+  ) => {
+    const baseScenes = scenesOverride ?? scenes;
+    if (baseScenes.length === 0) return;
     const chosenStyle = overrideStyle ?? videoStyle;
     setVideoStyle(chosenStyle);
     setExportError(null);
     jumpToSection('export');
 
-    let scenesToExport = scenes;
+    let scenesToExport = baseScenes;
     if (chosenStyle === 'animated') {
-      const missingAnim = scenes.some((s) => !s.visual.animatedMedia?.midgroundSvgDataUrl);
+      const missingAnim = baseScenes.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia));
       if (missingAnim) {
-        scenesToExport = await generateAnimatedScenesForList(scenes);
+        scenesToExport = await generateAnimatedScenesForList(baseScenes);
       }
     } else if (chosenStyle === 'realistic') {
-      const missingRealistic = scenes.some(
+      const missingRealistic = baseScenes.some(
         (s) =>
           !s.visual.bRollMedia ||
-          (s.visual.bRollMedia.mediaKind === 'procedural' && !s.visual.bRollMedia.imageUrl && !s.visual.bRollMedia.videoUrl)
+          (s.visual.bRollMedia.mediaKind === 'procedural' &&
+            !s.visual.bRollMedia.imageUrl &&
+            !s.visual.bRollMedia.videoUrl)
       );
       if (missingRealistic) {
-        const working = [...scenes];
+        const working = [...baseScenes];
         const usedUrls: string[] = [];
         for (let i = 0; i < working.length; i++) {
           const cur = working[i];
@@ -985,6 +1010,278 @@ export default function App() {
       const msg = err instanceof Error ? err.message : 'Failed to assemble video.';
       setExportError(msg);
       setExportProgress(null);
+    }
+  };
+
+  // Apply Quality Director Review recommendations (individual check OR all checks) and automatically re-render the updated MP4
+  const handleApplyQualityFixes = async (
+    targetScope: QualityCheckItem['id'] | 'all',
+    autoRenderAfter = true
+  ) => {
+    if (scenes.length === 0 || isApplyingQualityFixes) return;
+    setIsApplyingQualityFixes(true);
+    setFixingCheckId(targetScope);
+    setExportError(null);
+
+    const working: StoryboardScene[] = scenes.map((s) => ({
+      ...s,
+      visual: { ...s.visual },
+    }));
+
+    const attentionIds = new Set(
+      (qualityReview?.checks || [])
+        .filter((c) => c.status === 'attention')
+        .map((c) => c.id)
+    );
+
+    const shouldFixVisuals =
+      targetScope === 'footage-continuity' ||
+      (targetScope === 'all' &&
+        (attentionIds.has('footage-continuity') ||
+          (videoStyle === 'realistic'
+            ? working.some(
+                (s) =>
+                  !s.visual.bRollMedia ||
+                  (s.visual.bRollMedia.mediaKind === 'procedural' &&
+                    !s.visual.bRollMedia.imageUrl &&
+                    !s.visual.bRollMedia.videoUrl)
+              )
+            : working.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia)))));
+
+    const shouldFixNarration =
+      targetScope === 'narration' ||
+      (targetScope === 'all' &&
+        (attentionIds.has('narration') ||
+          Boolean(qualityReview?.suggestedScriptPolish?.length)));
+
+    const shouldFixCinematography =
+      targetScope === 'cinematography' ||
+      (targetScope === 'all' && attentionIds.has('cinematography'));
+
+    try {
+      // 1. Fix Visuals / Replace Procedural Placeholders
+      if (shouldFixVisuals) {
+        if (videoStyle === 'animated') {
+          setQualityFixProgress(`Generating realistic 3D animated visuals for ${working.length} scenes…`);
+          for (let i = 0; i < working.length; i++) {
+            const cur = working[i];
+            if (targetScope === 'all' && isAnimatedSceneReady(cur.visual.animatedMedia)) {
+              continue;
+            }
+            setQualityFixProgress(
+              `Generating realistic 3D scene ${i + 1}/${working.length} (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…`
+            );
+            try {
+              const res = await postJson<{ animatedMedia: AnimatedSceneAsset }>(
+                '/api/agents/generate-animated-scene',
+                {
+                  sceneTitle: cur.title,
+                  exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+                  shotPrompt: cur.visual.shotPrompt || '',
+                  narration: cur.narration || '',
+                  accentHex: cur.visual.accentHex || '#38bdf8',
+                  colorGrade: cur.visual.colorGrade || defaultColorGrade,
+                  aspectRatio,
+                  sceneIndex: i + 1,
+                }
+              );
+              if (res.animatedMedia) {
+                working[i] = {
+                  ...working[i],
+                  visual: {
+                    ...working[i].visual,
+                    animatedMedia: { ...res.animatedMedia, loading: false },
+                  },
+                };
+                setScenes([...working]);
+              }
+            } catch {
+              // Continue with remaining scenes
+            }
+          }
+        } else {
+          const usedUrls: string[] = [];
+          for (let i = 0; i < working.length; i++) {
+            const cur = working[i];
+            const alreadyReal =
+              cur.visual.bRollMedia &&
+              cur.visual.bRollMedia.mediaKind !== 'procedural' &&
+              Boolean(cur.visual.bRollMedia.imageUrl || cur.visual.bRollMedia.videoUrl);
+            if (targetScope === 'all' && alreadyReal) {
+              if (cur.visual.bRollMedia?.imageUrl) usedUrls.push(cur.visual.bRollMedia.imageUrl);
+              if (cur.visual.bRollMedia?.videoUrl) usedUrls.push(cur.visual.bRollMedia.videoUrl);
+              continue;
+            }
+            setQualityFixProgress(
+              `Scouting authentic HD photography & footage for Scene ${i + 1}/${working.length}…`
+            );
+            try {
+              // Broaden fallback query slightly on retry so niche/mythology/historical topics reliably land real photography
+              const broadFallback =
+                cur.visual.fallbackVideoQuery ||
+                `${analysis?.projectTitle || ''} ancient temple heritage sculpture architecture`.trim();
+              const res = await postJson<{ bRollMedia: BRollMediaAsset }>(
+                '/api/agents/generate-broll',
+                {
+                  exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+                  videoSearchQuery: cur.visual.videoSearchQuery || cur.title,
+                  secondaryShotQuery: cur.visual.secondaryShotQuery || '',
+                  tertiaryShotQuery: cur.visual.tertiaryShotQuery || '',
+                  fallbackVideoQuery: broadFallback,
+                  shotPrompt: cur.visual.shotPrompt || '',
+                  narration: cur.narration || '',
+                  sceneTitle: cur.title,
+                  sceneIndex: i + 2,
+                  excludeUrls: usedUrls,
+                }
+              );
+              if (res.bRollMedia) {
+                for (const u of [
+                  res.bRollMedia.videoUrl,
+                  res.bRollMedia.imageUrl,
+                  res.bRollMedia.secondaryImageUrl,
+                  res.bRollMedia.tertiaryImageUrl,
+                ]) {
+                  if (u) usedUrls.push(u);
+                }
+                working[i] = {
+                  ...working[i],
+                  visual: {
+                    ...working[i].visual,
+                    bRollMedia: { ...res.bRollMedia, loading: false },
+                  },
+                };
+                setScenes([...working]);
+              }
+            } catch {
+              // Continue scouting remaining scenes
+            }
+          }
+        }
+      }
+
+      // 2. Apply Suggested Narration Improvements & Optimize Delivery Pacing (WPM)
+      if (shouldFixNarration) {
+        const polishMap = new Map<number, string>();
+        for (const item of qualityReview?.suggestedScriptPolish || []) {
+          if (item.revisedNarration?.trim()) {
+            polishMap.set(item.sceneNumber, item.revisedNarration.trim());
+          }
+        }
+
+        const avgWpm = qualityReview?.averageWpm ?? 110;
+        const targetWpm = language === 'ml' ? 105 : language === 'de' ? 135 : 145;
+        const paceDirective =
+          avgWpm < targetWpm - 15
+            ? 'brisk, energetic, crisp documentary pace with minimal pauses'
+            : avgWpm > targetWpm + 20
+              ? 'calm, measured, unhurried documentary pace with clear breathing room'
+              : 'natural, well-paced broadcast delivery';
+
+        // Re-voice polished scenes + any scenes needing pacing adjustment or missing audio
+        const indicesToRevoice: number[] = [];
+        for (let i = 0; i < working.length; i++) {
+          const sc = working[i];
+          const revised = polishMap.get(sc.sceneNumber);
+          if (revised) {
+            working[i] = { ...sc, narration: revised, audioLoading: true, audioError: undefined };
+            indicesToRevoice.push(i);
+          } else if (attentionIds.has('narration') || !sc.audioDataUrl) {
+            working[i] = { ...sc, audioLoading: true, audioError: undefined };
+            indicesToRevoice.push(i);
+          }
+        }
+        setScenes([...working]);
+
+        let voicedDone = 0;
+        const revoiceOne = async (idx: number) => {
+          const sc = working[idx];
+          try {
+            const voiceRes = await postJson<{ audioDataUrl: string; durationSec: number }>(
+              '/api/agents/generate-voice',
+              {
+                text: sc.narration,
+                voiceName: voicePersona,
+                style: `${currentVoiceStyle}; ${sc.emotion} tone; ${paceDirective}`,
+                expressive: expressiveTts,
+                language,
+              }
+            );
+            working[idx] = {
+              ...working[idx],
+              audioDataUrl: voiceRes.audioDataUrl,
+              actualAudioDurationSec: voiceRes.durationSec,
+              audioLoading: false,
+              audioError: undefined,
+            };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Re-voicing failed.';
+            working[idx] = { ...working[idx], audioLoading: false, audioError: msg };
+          }
+          voicedDone += 1;
+          setScenes([...working]);
+          setQualityFixProgress(
+            `Applied script polish & re-voiced ${voicedDone}/${indicesToRevoice.length} scenes (${paceDirective.split(' ')[0]} pace)…`
+          );
+        };
+
+        for (let i = 0; i < indicesToRevoice.length; i += 2) {
+          const batch = [revoiceOne(indicesToRevoice[i])];
+          if (i + 1 < indicesToRevoice.length) {
+            batch.push(revoiceOne(indicesToRevoice[i + 1]));
+          }
+          await Promise.all(batch);
+        }
+
+        if (polishMap.size > 0) {
+          setAppliedPolishScenes(Array.from(polishMap.keys()));
+        }
+      }
+
+      // 3. Re-Balance Cinematography (Camera Motion & Overlay Variety)
+      if (shouldFixCinematography) {
+        setQualityFixProgress('Balancing camera movements & editorial overlays across all scenes…');
+        const motions: CameraMotionType[] = [
+          'dolly-in',
+          'pan-right',
+          'crane-up',
+          'pan-left',
+          'orbit-zoom',
+        ];
+        const overlays: CinemaOverlayStyle[] = [
+          'title-card',
+          'lower-third',
+          'clean-cinema',
+          'metric-callout',
+          'lower-third',
+          'clean-cinema',
+        ];
+        for (let i = 0; i < working.length; i++) {
+          working[i] = {
+            ...working[i],
+            visual: {
+              ...working[i].visual,
+              cameraMotion: motions[i % motions.length],
+              overlayStyle: overlays[i % overlays.length],
+            },
+          };
+        }
+        setScenes([...working]);
+      }
+
+      // 4. Re-Run Quality Director Review on updated scenes
+      setQualityFixProgress('Re-validating updated video with Quality Director Agent…');
+      await runQualityReview(analysis?.projectTitle || 'FrameCast Cinema', working, videoStyle);
+
+      // 5. Automatically Re-Render the Instagram-Ready MP4 video with all applied changes
+      if (autoRenderAfter) {
+        setQualityFixProgress('Re-rendering updated Instagram-ready MP4 video…');
+        await handleRenderFinalVideo(videoStyle, working);
+      }
+    } finally {
+      setIsApplyingQualityFixes(false);
+      setFixingCheckId(null);
+      setQualityFixProgress(null);
     }
   };
 
@@ -1218,15 +1515,20 @@ export default function App() {
             onGenerateAnimatedVideo={handleGenerateAnimatedVideo}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
+            isApplyingQualityFixes={isApplyingQualityFixes}
+            fixingCheckId={fixingCheckId}
+            qualityFixProgress={qualityFixProgress}
+            appliedPolishScenes={appliedPolishScenes}
             onRunQualityReview={() =>
-              runQualityReview(analysis?.projectTitle || 'FrameCast Cinema', scenes)
+              runQualityReview(analysis?.projectTitle || 'FrameCast Cinema', scenes, videoStyle)
             }
             onApplyScriptPolish={handleApplyScriptPolish}
+            onApplyQualityFixes={handleApplyQualityFixes}
             exportProgress={exportProgress}
             exportedVideo={exportedVideo}
             exportError={exportError}
             ffmpegAvailable={ffmpegAvailable}
-            onRenderFinalVideo={handleRenderFinalVideo}
+            onRenderFinalVideo={(overrideStyle) => handleRenderFinalVideo(overrideStyle)}
             onGoToStudio={() => jumpToSection('studio')}
           />
         </section>
