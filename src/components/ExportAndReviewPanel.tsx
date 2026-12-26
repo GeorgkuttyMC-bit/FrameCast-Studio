@@ -1,17 +1,23 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Clapperboard,
   Download,
   Film,
   Layers,
   Loader2,
   RefreshCw,
+  UserCheck,
   Wrench,
 } from 'lucide-react';
 import { ExportedVideoResult, ExportProgress } from '../engine/videoComposer';
 import {
+  CharacterBible,
   getVideoDimensions,
+  HumanActorCastBible,
   isAnimatedSceneReady,
+  isCharacterSceneReady,
+  isHumanActorSceneReady,
   QualityCheckItem,
   QualityReviewResult,
   StoryboardScene,
@@ -31,6 +37,14 @@ interface ExportAndReviewPanelProps {
   isGeneratingAnimation: boolean;
   animationProgressText: string | null;
   onGenerateAnimatedVideo: () => void;
+  characterBible: CharacterBible | null;
+  isGeneratingCharacters: boolean;
+  characterProgressText: string | null;
+  onGenerateCharacterVideo: () => void;
+  humanActorCastBible: HumanActorCastBible | null;
+  isGeneratingHumanActors: boolean;
+  humanActorsProgressText: string | null;
+  onGenerateHumanActorVideo: () => void;
   qualityReview: QualityReviewResult | null;
   isReviewLoading: boolean;
   isApplyingQualityFixes: boolean;
@@ -65,6 +79,14 @@ export function ExportAndReviewPanel({
   isGeneratingAnimation,
   animationProgressText,
   onGenerateAnimatedVideo,
+  characterBible,
+  isGeneratingCharacters,
+  characterProgressText,
+  onGenerateCharacterVideo,
+  humanActorCastBible,
+  isGeneratingHumanActors,
+  humanActorsProgressText,
+  onGenerateHumanActorVideo,
   qualityReview,
   isReviewLoading,
   isApplyingQualityFixes,
@@ -113,6 +135,15 @@ export function ExportAndReviewPanel({
     isAnimatedSceneReady(s.visual.animatedMedia)
   ).length;
   const allAnimatedReady = animatedReadyCount === scenes.length && scenes.length > 0;
+  const characterReadyCount = scenes.filter((s) =>
+    isCharacterSceneReady(s.visual.characterMedia)
+  ).length;
+  const allCharactersReady = characterReadyCount === scenes.length && scenes.length > 0;
+  const humanActorsReadyCount = scenes.filter((s) =>
+    isHumanActorSceneReady(s.visual.humanActorMedia)
+  ).length;
+  const allHumanActorsReady = humanActorsReadyCount === scenes.length && scenes.length > 0;
+  const isBusy = isGeneratingAnimation || isGeneratingCharacters || isGeneratingHumanActors;
   const isExporting = Boolean(exportProgress && exportProgress.phase !== 'done');
   const safeFileSlug = (projectTitle || 'framecast-cinema')
     .toLowerCase()
@@ -127,29 +158,41 @@ export function ExportAndReviewPanel({
             Output Video Generator, Quality Review & MP4 Export
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Export your Realistic HD Cinema MP4 or generate an AI Animated Video version using free-tier Gemini models with your exact script and voiceover.
+            Export as Realistic HD Cinema, Realistic 3D Animated (Wan / FLUX / PBR), or Character-Consistent Video (NVIDIA Nemotron 3 + Kontext / PuLID + Wan).
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => onRenderFinalVideo(videoStyle)}
-          disabled={isExporting || isGeneratingAnimation}
+          disabled={isExporting || isBusy}
           className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
         >
-          {videoStyle === 'animated' ? <Layers className="w-4 h-4" /> : <Film className="w-4 h-4" />}
+          {videoStyle === 'human-actors' ? (
+            <Clapperboard className="w-4 h-4" />
+          ) : videoStyle === 'character' ? (
+            <UserCheck className="w-4 h-4" />
+          ) : videoStyle === 'animated' ? (
+            <Layers className="w-4 h-4" />
+          ) : (
+            <Film className="w-4 h-4" />
+          )}
           <span>
             {isExporting
               ? 'Assembling MP4…'
-              : videoStyle === 'animated'
-                ? 'Render & Export Animated MP4'
-                : 'Render & Export Realistic MP4'}
+              : videoStyle === 'human-actors'
+                ? 'Render & Export AI Actors MP4'
+                : videoStyle === 'character'
+                  ? 'Render & Export Character MP4'
+                  : videoStyle === 'animated'
+                    ? 'Render & Export Animated MP4'
+                    : 'Render & Export Realistic MP4'}
           </span>
         </button>
       </div>
 
-      {/* Dual Output Video Options: Realistic HD Cinema vs Free-Tier AI Animated Video */}
-      <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {/* Quad Output Video Options */}
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Option 1: Realistic HD Cinema Video */}
         <div
           onClick={() => onVideoStyleChange('realistic')}
@@ -312,6 +355,272 @@ export function ExportAndReviewPanel({
             </div>
           </div>
         </div>
+
+        {/* Option 3: Realistic Characters with Identity Consistency (NVIDIA Nemotron 3 Director) */}
+        <div
+          onClick={() => onVideoStyleChange('character')}
+          className={`rounded-xl border p-5 space-y-4 cursor-pointer transition-colors ${
+            videoStyle === 'character'
+              ? 'border-blue-600 bg-blue-50/30 ring-1 ring-blue-600/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`p-2 rounded-lg shrink-0 ${
+                  videoStyle === 'character'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <UserCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Option 3 · Realistic Characters MP4 (Nemotron 3)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Same face, hair & outfit across every shot directed by NVIDIA Nemotron 3 with FLUX.1-Kontext, PuLID-FLUX & Wan 2.2 motion.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`font-mono text-[11px] px-2 py-0.5 rounded border shrink-0 ${
+                allCharactersReady
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                  : 'text-slate-600 bg-white border-slate-200'
+              }`}
+            >
+              {characterReadyCount}/{scenes.length} cast
+            </span>
+          </div>
+
+          {characterBible && (
+            <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+              {characterBible.attachedCharacters && characterBible.attachedCharacters.length > 0 ? (
+                <div className="flex -space-x-2 shrink-0">
+                  {characterBible.attachedCharacters.slice(0, 4).map((c) => (
+                    <img
+                      key={c.id}
+                      src={c.portraitUrl}
+                      alt={c.name}
+                      className="w-8 h-8 rounded-full object-cover border-2 border-white"
+                    />
+                  ))}
+                </div>
+              ) : (
+                characterBible.masterPortraitUrl && (
+                  <img
+                    src={characterBible.masterPortraitUrl}
+                    alt={characterBible.name}
+                    className="w-9 h-9 rounded object-cover border border-slate-200 shrink-0"
+                  />
+                )
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-slate-900 truncate">
+                  {characterBible.attachedCharacters && characterBible.attachedCharacters.length > 1
+                    ? `${characterBible.attachedCharacters.map((c) => c.name).join(', ')} (${characterBible.attachedCharacters.length} Cast)`
+                    : `${characterBible.name} · ${characterBible.role}`}
+                </div>
+                <div className="text-[10px] text-slate-500 font-mono truncate">
+                  Seed #{characterBible.seed} · {characterBible.directorModelLabel}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isGeneratingCharacters && characterProgressText && (
+            <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="truncate">{characterProgressText}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <span className="text-[11px] text-slate-500">
+              Nemotron 3 + Kontext / PuLID + Wan
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {allCharactersReady ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGenerateCharacterVideo();
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isGeneratingCharacters ? 'animate-spin' : ''}`}
+                    />
+                    <span>Re-Shoot</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onVideoStyleChange('character');
+                      onRenderFinalVideo('character');
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Render Cast MP4</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onGenerateCharacterVideo();
+                  }}
+                  disabled={isBusy || isExporting}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  {isGeneratingCharacters ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <UserCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isGeneratingCharacters
+                      ? 'Casting & Shooting…'
+                      : 'Generate Character Video'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Option 4: Realistic Human AI Video & Actors (Free FLUX.1-schnell + LTX-Video) */}
+        <div
+          onClick={() => onVideoStyleChange('human-actors')}
+          className={`rounded-xl border p-5 space-y-4 cursor-pointer transition-colors ${
+            videoStyle === 'human-actors'
+              ? 'border-blue-600 bg-blue-50/30 ring-1 ring-blue-600/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`p-2 rounded-lg shrink-0 ${
+                  videoStyle === 'human-actors'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Clapperboard className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Option 4 · Realistic Human AI Actors MP4 (Free AI)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Automatically casts believable human actors matching your story and generates photorealistic 30fps live-action AI video clips using free FLUX.1-schnell + Lightricks LTX-Video.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`font-mono text-[11px] px-2 py-0.5 rounded border shrink-0 ${
+                allHumanActorsReady
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                  : 'text-slate-600 bg-white border-slate-200'
+              }`}
+            >
+              {humanActorsReadyCount}/{scenes.length} filmed
+            </span>
+          </div>
+
+          {humanActorCastBible && humanActorCastBible.actors.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+              {humanActorCastBible.actors.map((actor) => (
+                <span
+                  key={actor.id}
+                  className="text-[11px] text-slate-800 bg-white border border-slate-200 rounded px-2 py-0.5"
+                >
+                  {actor.name} · {actor.ageRange}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {isGeneratingHumanActors && humanActorsProgressText && (
+            <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="truncate">{humanActorsProgressText}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <span className="text-[11px] text-slate-500">
+              FLUX.1-schnell + LTX-Video (Free)
+            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {allHumanActorsReady ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGenerateHumanActorVideo();
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isGeneratingHumanActors ? 'animate-spin' : ''}`}
+                    />
+                    <span>Re-Shoot</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onVideoStyleChange('human-actors');
+                      onRenderFinalVideo('human-actors');
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Clapperboard className="w-3.5 h-3.5" />
+                    <span>Render Actors MP4</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onGenerateHumanActorVideo();
+                  }}
+                  disabled={isBusy || isExporting}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  {isGeneratingHumanActors ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Clapperboard className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isGeneratingHumanActors
+                      ? 'Filming AI Actors…'
+                      : 'Generate AI Actors Video'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Production Specification Summary Strip */}
@@ -322,7 +631,13 @@ export function ExportAndReviewPanel({
             {getVideoDimensions(aspectRatio).width} × {getVideoDimensions(aspectRatio).height}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            {videoStyle === 'animated' ? 'Realistic 3D Animated · 30 fps' : 'Realistic HD Cinema · 30 fps'}
+            {videoStyle === 'human-actors'
+              ? 'Realistic Human AI Actors · 30 fps'
+              : videoStyle === 'character'
+                ? 'Consistent Characters · 30 fps'
+                : videoStyle === 'animated'
+                  ? 'Realistic 3D Animated · 30 fps'
+                  : 'Realistic HD Cinema · 30 fps'}
           </div>
         </div>
 
@@ -362,9 +677,13 @@ export function ExportAndReviewPanel({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                {exportedVideo?.videoStyle === 'animated'
-                  ? 'Realistic 3D Animated Video Output (MP4)'
-                  : 'Realistic Cinema Video Output (MP4)'}
+                {exportedVideo?.videoStyle === 'human-actors'
+                  ? 'Realistic Human AI Actors Video Output (MP4)'
+                  : exportedVideo?.videoStyle === 'character'
+                    ? 'Character-Consistent Video Output (MP4)'
+                    : exportedVideo?.videoStyle === 'animated'
+                      ? 'Realistic 3D Animated Video Output (MP4)'
+                      : 'Realistic Cinema Video Output (MP4)'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {exportProgress?.message || 'Rendered MP4 video ready for playback and download.'}
@@ -378,8 +697,15 @@ export function ExportAndReviewPanel({
               >
                 <Download className="w-4 h-4" />
                 <span>
-                  Download {exportedVideo.videoStyle === 'animated' ? '3D Animated' : 'Cinema'} MP4 (
-                  {formatBytes(exportedVideo.sizeBytes)})
+                  Download{' '}
+                  {exportedVideo.videoStyle === 'human-actors'
+                    ? 'AI Actors'
+                    : exportedVideo.videoStyle === 'character'
+                      ? 'Character'
+                      : exportedVideo.videoStyle === 'animated'
+                        ? '3D Animated'
+                        : 'Cinema'}{' '}
+                  MP4 ({formatBytes(exportedVideo.sizeBytes)})
                 </span>
               </a>
             )}
@@ -412,9 +738,16 @@ export function ExportAndReviewPanel({
                 />
               </div>
               <div className="text-xs text-slate-500">
-                Style: {exportedVideo.videoStyle === 'animated' ? 'Realistic 3D Animated (Wan / CGI / PBR)' : 'Realistic HD Cinema'} · Format:{' '}
-                {exportedVideo.mimeType} (.mp4) · Size: {formatBytes(exportedVideo.sizeBytes)} ·{' '}
-                {exportedVideo.encoderLabel}
+                Style:{' '}
+                {exportedVideo.videoStyle === 'human-actors'
+                  ? 'Realistic Human AI Actors (FLUX.1-schnell + LTX-Video Free)'
+                  : exportedVideo.videoStyle === 'character'
+                    ? 'Realistic Characters (Nemotron 3 + Kontext/PuLID + Wan)'
+                    : exportedVideo.videoStyle === 'animated'
+                      ? 'Realistic 3D Animated (Wan / CGI / PBR)'
+                      : 'Realistic HD Cinema'}{' '}
+                · Format: {exportedVideo.mimeType} (.mp4) · Size:{' '}
+                {formatBytes(exportedVideo.sizeBytes)} · {exportedVideo.encoderLabel}
               </div>
             </div>
           )}

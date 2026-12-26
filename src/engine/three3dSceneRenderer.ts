@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Three3DParticleStyle, Three3DSceneSpec } from '../types/studio';
+import {
+  Character3DAppearance,
+  CharacterCameraShot,
+  CharacterStoryAction,
+  Three3DParticleStyle,
+  Three3DSceneSpec,
+} from '../types/studio';
+import {
+  animateArticulated3DCharacter,
+  ArticulatedCharacterRig,
+  buildArticulated3DCharacter,
+  disposeArticulatedCharacterRig,
+} from './three3dCharacterRig';
 
 // Reusable pre-allocated math objects (zero GC allocations inside per-frame rendering)
 const _dummy = new THREE.Object3D();
@@ -282,6 +294,12 @@ class Three3DCinemaRenderer {
   private currentHeight = 0;
   private activeWorld: ActiveWorldState | null = null;
   private activeDepthCgi: ActiveDepthCgiState | null = null;
+  private activeCharStage: {
+    key: string;
+    world: ActiveWorldState;
+    primaryRig: ArticulatedCharacterRig;
+    secondaryRig?: ArticulatedCharacterRig;
+  } | null = null;
   private failed = false;
 
   private ensureRenderer(width: number, height: number): THREE.WebGLRenderer | null {
@@ -1464,6 +1482,198 @@ class Three3DCinemaRenderer {
     cam.updateProjectionMatrix();
 
     renderer.render(world.scene, cam);
+    targetCtx.drawImage(renderer.domElement, 0, 0, width, height);
+    return true;
+  }
+
+  private disposeCharStage() {
+    if (!this.activeCharStage) return;
+    disposeArticulatedCharacterRig(this.activeCharStage.primaryRig);
+    disposeArticulatedCharacterRig(this.activeCharStage.secondaryRig);
+    this.disposeWorld(this.activeCharStage.world);
+    this.activeCharStage = null;
+  }
+
+  /**
+   * Renders 1 or 2 articulated PBR 3D characters (with exact attached faces feather-blended onto
+   * sculpted 3D heads) actively performing story actions inside a real-time 3D world!
+   */
+  public render3DCharacterWorldToCanvas(params: {
+    targetCtx: CanvasRenderingContext2D;
+    width: number;
+    height: number;
+    sceneId: string;
+    spec: Three3DSceneSpec;
+    primaryFaceImage: HTMLImageElement | null;
+    primaryAppearance?: Character3DAppearance;
+    secondaryFaceImage?: HTMLImageElement | null;
+    secondaryAppearance?: Character3DAppearance;
+    storyAction: CharacterStoryAction;
+    cameraShot: CharacterCameraShot;
+    elapsedSec: number;
+    durationSec: number;
+  }): boolean {
+    const {
+      targetCtx,
+      width,
+      height,
+      sceneId,
+      spec,
+      primaryFaceImage,
+      primaryAppearance,
+      secondaryFaceImage,
+      secondaryAppearance,
+      storyAction,
+      cameraShot,
+      elapsedSec,
+      durationSec,
+    } = params;
+
+    const renderer = this.ensureRenderer(width, height);
+    if (!renderer) return false;
+
+    const hasPrimaryReady = Boolean(
+      primaryFaceImage && primaryFaceImage.complete && primaryFaceImage.naturalWidth > 0
+    );
+    const hasSecondary = Boolean(secondaryAppearance);
+    const hasSecondaryReady = Boolean(
+      secondaryFaceImage && secondaryFaceImage.complete && secondaryFaceImage.naturalWidth > 0
+    );
+
+    const stageKey = [
+      sceneId,
+      spec.archetype,
+      spec.lightingMood,
+      hasPrimaryReady ? primaryFaceImage!.src.slice(0, 64) : 'no-p',
+      primaryAppearance?.skinToneHex || '',
+      primaryAppearance?.outfitColorHex || '',
+      hasSecondary ? (hasSecondaryReady ? secondaryFaceImage!.src.slice(0, 64) : 'no-s') : 'solo',
+      secondaryAppearance?.outfitColorHex || '',
+    ].join('|');
+
+    if (!this.activeCharStage || this.activeCharStage.key !== stageKey) {
+      this.disposeCharStage();
+      const world = this.buildWorld(
+        stageKey,
+        spec,
+        width / height,
+        renderer.capabilities.getMaxAnisotropy()
+      );
+      // Push world architecture slightly behind center-stage so the 3D character owns the foreground cleanly
+      world.rootGroup.position.set(0, 0, -4.4);
+
+      const primaryRig = buildArticulated3DCharacter(
+        hasPrimaryReady ? primaryFaceImage : null,
+        primaryAppearance,
+        renderer.capabilities.getMaxAnisotropy()
+      );
+      if (hasSecondary) {
+        primaryRig.root.position.set(-0.68, 0, 0.35);
+        primaryRig.root.rotation.y = 0.42;
+      } else {
+        primaryRig.root.position.set(0, 0, 0.4);
+      }
+      world.scene.add(primaryRig.root);
+
+      // Dedicated front portrait key + crisp rim backlight so the 3D face always reads brightly and clearly
+      const charKey = new THREE.DirectionalLight('#fff5e6', 1.45);
+      charKey.position.set(1.8, 3.2, 4.6);
+      world.scene.add(charKey);
+      const charRim = new THREE.DirectionalLight(spec.rimLightHex || '#60a5fa', 0.95);
+      charRim.position.set(-2.4, 2.5, -2.5);
+      world.scene.add(charRim);
+
+      let secondaryRig: ArticulatedCharacterRig | undefined;
+      if (hasSecondary) {
+        secondaryRig = buildArticulated3DCharacter(
+          hasSecondaryReady ? secondaryFaceImage! : null,
+          secondaryAppearance,
+          renderer.capabilities.getMaxAnisotropy()
+        );
+        secondaryRig.root.position.set(0.68, 0, 0.2);
+        secondaryRig.root.rotation.y = -0.46;
+        world.scene.add(secondaryRig.root);
+      }
+
+      this.activeCharStage = {
+        key: stageKey,
+        world,
+        primaryRig,
+        secondaryRig,
+      };
+    }
+
+    const stage = this.activeCharStage;
+    const progress = Math.max(0, Math.min(1, elapsedSec / Math.max(2, durationSec)));
+    const smoothP = progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+    // Advance background 3D world animations
+    for (const stepFn of stage.world.animatedParts) {
+      stepFn(elapsedSec, smoothP);
+    }
+    if (stage.world.particles) {
+      updateParticles(stage.world.particles, elapsedSec);
+    }
+    for (const fl of stage.world.flickerLights) {
+      fl.light.intensity = fl.baseIntensity * (0.86 + 0.16 * Math.sin(elapsedSec * 7.5 + fl.phase));
+    }
+
+    // Animate 3D character(s) according to the story action
+    animateArticulated3DCharacter(stage.primaryRig, storyAction, elapsedSec, smoothP, 0);
+    if (stage.secondaryRig) {
+      const listenerAction: CharacterStoryAction =
+        storyAction === 'dialogue-two-shot'
+          ? 'present-explain'
+          : storyAction === 'celebrate'
+            ? 'celebrate'
+            : 'thoughtful-nod';
+      animateArticulated3DCharacter(stage.secondaryRig, listenerAction, elapsedSec, smoothP, 1.9);
+    }
+
+    // Position camera specifically for character storytelling (clear face + expressive body)
+    const cam = stage.world.camera;
+    cam.aspect = width / height;
+    const activeZ = stage.primaryRig.bodyPivot.position.z + stage.primaryRig.root.position.z;
+    const isPortrait = height > width;
+
+    if (cameraShot === 'close-up-dialogue') {
+      const dist = isPortrait ? 2.5 : 2.15;
+      cam.position.set(
+        Math.sin(smoothP * Math.PI - Math.PI * 0.5) * 0.35,
+        1.78 + Math.sin(elapsedSec * 0.6) * 0.04,
+        activeZ + dist
+      );
+      cam.lookAt(0, 1.72, activeZ);
+    } else if (cameraShot === 'full-body-walk') {
+      const dist = isPortrait ? 4.85 : 4.1;
+      cam.position.set(
+        Math.sin(smoothP * Math.PI * 0.7 - 0.35) * 0.9,
+        1.48 + smoothP * 0.15,
+        activeZ + dist
+      );
+      cam.lookAt(0, 1.12, activeZ);
+    } else if (cameraShot === 'orbit-showcase') {
+      const angle = -0.68 + smoothP * 1.36;
+      const dist = isPortrait ? 4.4 : 3.65;
+      cam.position.set(Math.sin(angle) * dist, 1.72 + Math.sin(smoothP * Math.PI) * 0.25, activeZ + Math.cos(angle) * dist);
+      cam.lookAt(0, 1.35, activeZ);
+    } else if (cameraShot === 'two-shot' || stage.secondaryRig) {
+      const dist = isPortrait ? 5.2 : 3.85;
+      cam.position.set(Math.sin(smoothP * Math.PI - Math.PI * 0.5) * 0.55, 1.66, 0.25 + dist);
+      cam.lookAt(0, 1.36, 0.2);
+    } else {
+      // medium-hero default
+      const dist = isPortrait ? 3.5 : 2.95;
+      cam.position.set(
+        Math.sin(smoothP * Math.PI - Math.PI * 0.5) * 0.48,
+        1.64 + smoothP * 0.08,
+        activeZ + dist
+      );
+      cam.lookAt(0, 1.48, activeZ);
+    }
+
+    cam.updateProjectionMatrix();
+    renderer.render(stage.world.scene, cam);
     targetCtx.drawImage(renderer.domElement, 0, 0, width, height);
     return true;
   }

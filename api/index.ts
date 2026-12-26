@@ -348,11 +348,24 @@ export function createApiRouter(): Router {
           ''
         ).trim()
       ),
+      nemotronProvider: process.env.NVIDIA_API_KEY?.trim()
+        ? 'nvidia-nim'
+        : process.env.OPENROUTER_API_KEY?.trim()
+          ? 'openrouter-free'
+          : 'gemini-fallback',
       models: {
         text: PRIMARY_TEXT_MODEL,
         fallbackText: FALLBACK_TEXT_MODEL,
         tts: TTS_LITE_MODEL,
         expressiveTts: TTS_EXPRESSIVE_MODEL,
+        nemotronDirector: process.env.NVIDIA_API_KEY?.trim()
+          ? 'NVIDIA Nemotron 3 (NIM)'
+          : process.env.OPENROUTER_API_KEY?.trim()
+            ? 'NVIDIA Nemotron 3 Ultra (:free)'
+            : 'Gemini 4 Hydrogen (Nemotron fallback)',
+        humanActorsEngine: process.env.HF_TOKEN?.trim()
+          ? 'FLUX.1-schnell + Wan 2.2 / LTX-Video AI'
+          : 'FLUX.1-schnell + LTX-Video Distilled (Free)',
       },
     });
   });
@@ -2138,6 +2151,2334 @@ Return strict JSON with:
     }
   });
 
+  // =========================================================================
+  // Shared Helpers: NVIDIA Nemotron 3 Director Agent + HF Identity Consistency
+  // =========================================================================
+  const parseSafeJsonObject = (raw: string): Record<string, unknown> | null => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return null;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Attempt to extract fenced or outer JSON object
+    }
+    const start = trimmed.indexOf('{');
+    const end = trimmed.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(trimmed.slice(start, end + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Calls NVIDIA Nemotron 3 (via official NVIDIA NIM or OpenRouter :free) as the Lead Agentic
+   * Character Continuity & Video Director Agent, returning strict JSON + exact active model label.
+   * When optional NVIDIA_API_KEY / OPENROUTER_API_KEY are unset or busy, transparently falls back
+   * to free-tier Gemini 4 Hydrogen / Gemini 3.5 Flash Lite so the feature always works out of the box.
+   */
+  const callNemotron3JsonDirector = async (params: {
+    systemInstruction: string;
+    userPrompt: string;
+    geminiFallbackSchema: Parameters<GoogleGenAI['models']['generateContent']>[0]['config'] extends {
+      responseSchema?: infer S;
+    }
+      ? S
+      : unknown;
+  }): Promise<{ data: Record<string, unknown>; modelLabel: string }> => {
+    const { systemInstruction, userPrompt, geminiFallbackSchema } = params;
+
+    const nvidiaKey = process.env.NVIDIA_API_KEY?.trim();
+    if (nvidiaKey) {
+      const nimModels = [
+        { id: 'nvidia/nemotron-3-super-120b-a12b', label: 'NVIDIA Nemotron 3 Super' },
+        { id: 'nvidia/llama-3.3-nemotron-super-49b-v1.5', label: 'NVIDIA Nemotron Super 49B' },
+        { id: 'nvidia/nemotron-3-nano-30b-a3b', label: 'NVIDIA Nemotron 3 Nano' },
+      ];
+      for (const m of nimModels) {
+        try {
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${nvidiaKey}`,
+            },
+            body: JSON.stringify({
+              model: m.id,
+              messages: [
+                { role: 'system', content: `${systemInstruction} Respond with valid JSON only.` },
+                { role: 'user', content: userPrompt },
+              ],
+              temperature: 0.35,
+              max_tokens: 1400,
+              response_format: { type: 'json_object' },
+            }),
+            signal: AbortSignal.timeout(18000),
+          });
+          if (!resp.ok) continue;
+          const json = (await resp.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const content = json.choices?.[0]?.message?.content || '';
+          const parsed = parseSafeJsonObject(content);
+          if (parsed) {
+            return { data: parsed, modelLabel: m.label };
+          }
+        } catch {
+          // Try next NVIDIA Nemotron 3 model
+        }
+      }
+    }
+
+    const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+    if (openRouterKey) {
+      const orModels = [
+        { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', label: 'NVIDIA Nemotron 3 Ultra (Free)' },
+        { id: 'nvidia/nemotron-3.5-super-vl:free', label: 'NVIDIA Nemotron 3.5 Super (Free)' },
+        {
+          id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+          label: 'NVIDIA Nemotron 3 Nano Omni (Free)',
+        },
+      ];
+      for (const m of orModels) {
+        try {
+          const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${openRouterKey}`,
+              'HTTP-Referer': process.env.APP_URL || 'https://framecast.studio',
+              'X-Title': 'FrameCast Studio',
+            },
+            body: JSON.stringify({
+              model: m.id,
+              messages: [
+                { role: 'system', content: `${systemInstruction} Respond with strict JSON only.` },
+                { role: 'user', content: userPrompt },
+              ],
+              temperature: 0.35,
+              max_tokens: 1400,
+            }),
+            signal: AbortSignal.timeout(18000),
+          });
+          if (!resp.ok) continue;
+          const json = (await resp.json()) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const content = json.choices?.[0]?.message?.content || '';
+          const parsed = parseSafeJsonObject(content);
+          if (parsed) {
+            return { data: parsed, modelLabel: m.label };
+          }
+        } catch {
+          // Try next free OpenRouter Nemotron 3 model
+        }
+      }
+    }
+
+    // Automatic out-of-the-box fallback to free Gemini 4 Hydrogen / Gemini 3.5 Flash Lite
+    let usedGemini = PRIMARY_TEXT_MODEL;
+    const response = await generateWithFreeTextModel((model, isFallback) => {
+      usedGemini = model;
+      return {
+        model,
+        contents: userPrompt,
+        config: {
+          systemInstruction,
+          ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+          responseMimeType: 'application/json',
+          responseSchema: geminiFallbackSchema,
+        },
+      };
+    });
+    const parsed = parseSafeJsonObject(response.text ?? '{}');
+    if (!parsed) {
+      throw new Error('Character director returned invalid JSON.');
+    }
+    return {
+      data: parsed,
+      modelLabel: `${usedGemini} (Nemotron 3 fallback)`,
+    };
+  };
+
+  const getHfAuthHeaders = (): Record<string, string> => {
+    const hfToken = process.env.HF_TOKEN?.trim();
+    return hfToken ? { Authorization: `Bearer ${hfToken}` } : {};
+  };
+
+  const callPublicGradioSpaceWithStatus = async (
+    host: string,
+    endpoint: string,
+    data: unknown[],
+    timeoutMs: number
+  ): Promise<{ data: unknown[] | null; errorHint?: string; elapsedMs: number }> => {
+    const t0 = Date.now();
+    try {
+      const headers = getHfAuthHeaders();
+      const postRes = await fetch(`https://${host}/gradio_api/call/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({ data }),
+        signal: AbortSignal.timeout(Math.min(10000, timeoutMs)),
+      });
+      if (!postRes.ok) {
+        return {
+          data: null,
+          errorHint: `HTTP ${postRes.status} from ${host}`,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+      const postJson = (await postRes.json()) as { event_id?: string };
+      if (!postJson?.event_id) {
+        return {
+          data: null,
+          errorHint: `Missing event_id from ${host}`,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+
+      const sseRes = await fetch(
+        `https://${host}/gradio_api/call/${endpoint}/${encodeURIComponent(postJson.event_id)}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(timeoutMs),
+        }
+      );
+      if (!sseRes.ok) {
+        return {
+          data: null,
+          errorHint: `SSE HTTP ${sseRes.status} from ${host}`,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+      const sseText = await sseRes.text();
+      if (sseText.includes('event: error')) {
+        const errIdx = sseText.indexOf('event: error');
+        const errLine = sseText
+          .slice(errIdx)
+          .split('\n')
+          .find((line) => line.trim().startsWith('data:'));
+        const rawErr = errLine ? errLine.replace(/^data:\s*/, '').trim() : 'null';
+        const elapsedMs = Date.now() - t0;
+        const hint =
+          rawErr === 'null' && elapsedMs < 4000
+            ? 'Free ZeroGPU queue quota reached'
+            : rawErr.slice(0, 140);
+        return { data: null, errorHint: hint, elapsedMs };
+      }
+
+      const completeIdx = sseText.lastIndexOf('event: complete');
+      if (completeIdx < 0) {
+        return {
+          data: null,
+          errorHint: `Incomplete SSE response from ${host}`,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+      const dataLine = sseText
+        .slice(completeIdx)
+        .split('\n')
+        .find((line) => line.trim().startsWith('data:'));
+      if (!dataLine) {
+        return {
+          data: null,
+          errorHint: `Empty completion payload from ${host}`,
+          elapsedMs: Date.now() - t0,
+        };
+      }
+      const parsed = JSON.parse(dataLine.replace(/^data:\s*/, '').trim());
+      return {
+        data: Array.isArray(parsed) ? parsed : null,
+        elapsedMs: Date.now() - t0,
+      };
+    } catch (err) {
+      return {
+        data: null,
+        errorHint: err instanceof Error ? err.message.slice(0, 120) : 'timeout',
+        elapsedMs: Date.now() - t0,
+      };
+    }
+  };
+
+  const callPublicGradioSpace = async (
+    host: string,
+    endpoint: string,
+    data: unknown[],
+    timeoutMs: number
+  ): Promise<unknown[] | null> => {
+    const res = await callPublicGradioSpaceWithStatus(host, endpoint, data, timeoutMs);
+    return res.data;
+  };
+
+  const uploadFileToGradioSpace = async (
+    host: string,
+    fileBuffer: Buffer,
+    mimeType: string,
+    baseName: string
+  ): Promise<string | null> => {
+    try {
+      const ext = mimeType.includes('png')
+        ? 'png'
+        : mimeType.includes('webp')
+          ? 'webp'
+          : 'jpg';
+      const fd = new FormData();
+      fd.append(
+        'files',
+        new Blob([new Uint8Array(fileBuffer)], { type: mimeType }),
+        `${baseName}.${ext}`
+      );
+      const upRes = await fetch(`https://${host}/gradio_api/upload`, {
+        method: 'POST',
+        headers: getHfAuthHeaders(),
+        body: fd,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!upRes.ok) return null;
+      const upPaths = (await upRes.json()) as string[];
+      return Array.isArray(upPaths) && upPaths[0] ? upPaths[0] : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const buildGradioFileData = (
+    host: string,
+    uploadedPath: string,
+    mimeType: string,
+    byteLength: number,
+    baseName: string
+  ) => {
+    const ext = mimeType.includes('png')
+      ? 'png'
+      : mimeType.includes('webp')
+        ? 'webp'
+        : 'jpg';
+    return {
+      path: uploadedPath,
+      url: `https://${host}/gradio_api/file=${uploadedPath}`,
+      orig_name: `${baseName}.${ext}`,
+      size: byteLength,
+      mime_type: mimeType,
+      is_stream: false,
+      meta: { _type: 'gradio.FileData' },
+    };
+  };
+
+  const generateFreeCharacterAiVideo = async (opts: {
+    startBuffer: Buffer;
+    startMime: string;
+    endBuffer?: Buffer | null;
+    endMime?: string;
+    motionPrompt: string;
+    genDims: { w: number; h: number };
+    lockedSeed: number;
+    preferFlf: boolean;
+  }): Promise<{
+    videoUrl?: string;
+    renderMode?: 'wan22-i2v-video' | 'wan21-i2v-video' | 'ltx-i2v-video' | 'wan-flf-video';
+    spaceLabel?: string;
+    errorNote?: string;
+  }> => {
+    const negPrompt =
+      'blurry, static, frozen frame, distorted face, changing identity, deformed hands, extra fingers, cartoon, anime, text, watermark, low quality';
+    const hasEnd =
+      opts.preferFlf &&
+      Boolean(opts.endBuffer) &&
+      Boolean(opts.endMime) &&
+      opts.endBuffer!.byteLength > 256;
+
+    type VideoSpaceAttempt = {
+      host: string;
+      endpoint: string;
+      label: string;
+      renderMode: 'wan22-i2v-video' | 'wan21-i2v-video' | 'ltx-i2v-video' | 'wan-flf-video';
+      needsEnd: boolean;
+      buildArgs: (startFd: ReturnType<typeof buildGradioFileData>, endFd?: ReturnType<typeof buildGradioFileData>) => unknown[];
+    };
+
+    const attempts: VideoSpaceAttempt[] = [];
+    if (hasEnd) {
+      attempts.push({
+        host: 'multimodalart-wan-2-2-first-last-frame.hf.space',
+        endpoint: 'generate_video',
+        label: 'Wan 2.2 First-Last Frame',
+        renderMode: 'wan-flf-video',
+        needsEnd: true,
+        buildArgs: (s, e) => [
+          s,
+          e || s,
+          opts.motionPrompt,
+          negPrompt,
+          2.5,
+          6,
+          1,
+          1,
+          opts.lockedSeed,
+          false,
+        ],
+      });
+    }
+
+    attempts.push(
+      {
+        host: 'zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space',
+        endpoint: 'generate_video',
+        label: 'Wan 2.2 Fast',
+        renderMode: 'wan22-i2v-video',
+        needsEnd: false,
+        buildArgs: (s) => [s, opts.motionPrompt, 4, negPrompt, 3.0, 1, 1, opts.lockedSeed, false],
+      },
+      {
+        host: 'upsampler-wan-2-2-14b-image-to-video.hf.space',
+        endpoint: 'generate_video',
+        label: 'Wan 2.2 14B I2V',
+        renderMode: 'wan22-i2v-video',
+        needsEnd: false,
+        buildArgs: (s) => [s, opts.motionPrompt, 4, negPrompt, 3.0, 1, 1, opts.lockedSeed, false, null],
+      },
+      {
+        host: 'saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space',
+        endpoint: 'generate_video',
+        label: 'Wan 2.2 Lightning 4-Step',
+        renderMode: 'wan22-i2v-video',
+        needsEnd: false,
+        buildArgs: (s) => [
+          s,
+          s,
+          opts.motionPrompt,
+          4,
+          negPrompt,
+          3.0,
+          1,
+          1,
+          opts.lockedSeed,
+          false,
+          5,
+          'UniPCMultistep',
+          3,
+          16,
+          false,
+          true,
+        ],
+      },
+      {
+        host: 'multimodalart-wan2-1-fast.hf.space',
+        endpoint: 'generate_video',
+        label: 'Wan 2.1 Fast',
+        renderMode: 'wan21-i2v-video',
+        needsEnd: false,
+        buildArgs: (s) => [
+          s,
+          opts.motionPrompt,
+          opts.genDims.h,
+          opts.genDims.w,
+          negPrompt,
+          2.0,
+          1,
+          4,
+          opts.lockedSeed,
+          false,
+        ],
+      },
+      {
+        host: 'lightricks-ltx-video-distilled.hf.space',
+        endpoint: 'image_to_video',
+        label: 'LTX-Video Distilled',
+        renderMode: 'ltx-i2v-video',
+        needsEnd: false,
+        buildArgs: (s) => [
+          opts.motionPrompt,
+          negPrompt,
+          s,
+          null,
+          Math.min(704, opts.genDims.h),
+          Math.min(704, opts.genDims.w),
+          'image-to-video',
+          2,
+          9,
+          opts.lockedSeed,
+          false,
+          1,
+          true,
+        ],
+      }
+    );
+
+    const hasHfToken = Boolean(process.env.HF_TOKEN?.trim());
+    let fastQuotaFailures = 0;
+    let lastErrorNote = '';
+
+    for (const space of attempts) {
+      const uploadedStart = await uploadFileToGradioSpace(
+        space.host,
+        opts.startBuffer,
+        opts.startMime,
+        'char_start'
+      );
+      if (!uploadedStart) {
+        lastErrorNote = `${space.label} upload unavailable`;
+        continue;
+      }
+      const startFd = buildGradioFileData(
+        space.host,
+        uploadedStart,
+        opts.startMime,
+        opts.startBuffer.byteLength,
+        'char_start'
+      );
+
+      let endFd: ReturnType<typeof buildGradioFileData> | undefined;
+      if (space.needsEnd && opts.endBuffer && opts.endMime) {
+        const uploadedEnd = await uploadFileToGradioSpace(
+          space.host,
+          opts.endBuffer,
+          opts.endMime,
+          'char_end'
+        );
+        if (uploadedEnd) {
+          endFd = buildGradioFileData(
+            space.host,
+            uploadedEnd,
+            opts.endMime,
+            opts.endBuffer.byteLength,
+            'char_end'
+          );
+        }
+      }
+
+      const callRes = await callPublicGradioSpaceWithStatus(
+        space.host,
+        space.endpoint,
+        space.buildArgs(startFd, endFd),
+        38000
+      );
+
+      if (callRes.data) {
+        const first = callRes.data[0] as
+          | { url?: string; video?: { url?: string } }
+          | string
+          | undefined;
+        const rawVidUrl =
+          typeof first === 'string' ? first : first?.video?.url || first?.url || '';
+        if (typeof rawVidUrl === 'string' && rawVidUrl.startsWith('https://')) {
+          try {
+            const vp = new URL(rawVidUrl);
+            if (vp.protocol === 'https:' && isAllowedProxyMediaHost(vp.hostname)) {
+              return {
+                videoUrl: `/api/media/proxy?url=${encodeURIComponent(rawVidUrl)}`,
+                renderMode: space.renderMode,
+                spaceLabel: space.label,
+              };
+            }
+          } catch {
+            // Continue to next Space
+          }
+        }
+      } else {
+        lastErrorNote = callRes.errorHint || `${space.label} unavailable`;
+        if (
+          callRes.elapsedMs < 4000 &&
+          (lastErrorNote.toLowerCase().includes('quota') || !hasHfToken)
+        ) {
+          fastQuotaFailures += 1;
+          // Fail fast if public anonymous ZeroGPU rejects consecutive calls so user gets instant animated video
+          if (!hasHfToken && fastQuotaFailures >= 2) {
+            return {
+              errorNote:
+                'Free public ZeroGPU queue is currently throttled for anonymous requests. Add optional server env HF_TOKEN for cloud Wan 2.2 / LTX AI video.',
+            };
+          }
+        }
+      }
+    }
+
+    return { errorNote: lastErrorNote || 'Free cloud video queue busy' };
+  };
+
+  const generateSeededFluxImage = async (
+    prompt: string,
+    width: number,
+    height: number,
+    seed: number
+  ): Promise<{ url: string; buffer: Buffer; mimeType: string; provider: string } | null> => {
+    const fluxSpaces = [
+      'black-forest-labs-flux-1-schnell.hf.space',
+      'evalstate-flux1-schnell.hf.space',
+    ];
+    for (const host of fluxSpaces) {
+      const result = await callPublicGradioSpace(
+        host,
+        'infer',
+        [prompt, seed, false, width, height, 4],
+        13000
+      );
+      const firstItem = result?.[0] as { url?: string } | undefined;
+      const rawUrl = firstItem?.url;
+      if (typeof rawUrl === 'string' && rawUrl.startsWith('https://')) {
+        try {
+          const parsedUrl = new URL(rawUrl);
+          if (!isAllowedProxyMediaHost(parsedUrl.hostname)) continue;
+          const imgRes = await fetch(rawUrl, {
+            headers: getHfAuthHeaders(),
+            signal: AbortSignal.timeout(9000),
+          });
+          if (imgRes.ok) {
+            const finalParsed = new URL(imgRes.url || rawUrl);
+            if (finalParsed.protocol !== 'https:' || !isAllowedProxyMediaHost(finalParsed.hostname)) {
+              continue;
+            }
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            if (buf.byteLength > 2048) {
+              return {
+                url: rawUrl,
+                buffer: buf,
+                mimeType: (imgRes.headers.get('content-type') || 'image/webp').split(';')[0],
+                provider: 'FLUX.1-schnell (Seed-Locked)',
+              };
+            }
+          }
+        } catch {
+          // Try next FLUX Space
+        }
+      }
+    }
+
+    try {
+      const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 420))}?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true`;
+      const pollRes = await fetch(pollUrl, {
+        headers: { Accept: 'image/*' },
+        signal: AbortSignal.timeout(9000),
+      });
+      const ct = (pollRes.headers.get('content-type') || '').toLowerCase();
+      if (pollRes.ok && ct.startsWith('image/')) {
+        const buf = Buffer.from(await pollRes.arrayBuffer());
+        if (buf.byteLength > 2048) {
+          return {
+            url: pollUrl,
+            buffer: buf,
+            mimeType: ct.split(';')[0],
+            provider: 'Pollinations FLUX (Seed-Locked)',
+          };
+        }
+      }
+    } catch {
+      // Caller handles graceful fallback
+    }
+    return null;
+  };
+
+  const fetchValidatedImageBuffer = async (
+    rawClientUrl: string
+  ): Promise<{ buffer: Buffer; mimeType: string; canonicalProxyUrl: string } | null> => {
+    const trimmed = String(rawClientUrl || '').trim();
+    if (!trimmed) return null;
+
+    // Option A: Validated user-uploaded data URL (strict image MIME allowlist, <= 4MB)
+    if (trimmed.startsWith('data:')) {
+      const parsed = parseDataUrl(trimmed);
+      if (!parsed) return null;
+      const mime = parsed.mimeType.toLowerCase();
+      if (mime !== 'image/jpeg' && mime !== 'image/png' && mime !== 'image/webp') {
+        return null;
+      }
+      const buffer = Buffer.from(parsed.base64, 'base64');
+      if (buffer.byteLength < 256 || buffer.byteLength > 4 * 1024 * 1024) {
+        return null;
+      }
+      return { buffer, mimeType: mime, canonicalProxyUrl: trimmed };
+    }
+
+    // Option B: Proxy URL or direct allowlisted HTTPS URL
+    let targetHttpsUrl = trimmed;
+    if (trimmed.startsWith('/api/media/proxy?')) {
+      try {
+        const localParsed = new URL(trimmed, 'https://framecast.local');
+        const inner = localParsed.searchParams.get('url') || '';
+        targetHttpsUrl = inner;
+      } catch {
+        return null;
+      }
+    }
+
+    try {
+      const parsed = new URL(targetHttpsUrl);
+      if (parsed.protocol !== 'https:' || !isAllowedProxyMediaHost(parsed.hostname)) {
+        return null;
+      }
+      const isHfHost =
+        /^[a-z0-9][a-z0-9-]*\.hf\.space$/.test(parsed.hostname.toLowerCase()) ||
+        parsed.hostname.toLowerCase() === 'cdn-uploads.huggingface.co';
+      const resp = await fetch(parsed.toString(), {
+        headers: {
+          Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
+          ...(isHfHost ? getHfAuthHeaders() : {}),
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) return null;
+      const finalUrl = new URL(resp.url || parsed.toString());
+      if (finalUrl.protocol !== 'https:' || !isAllowedProxyMediaHost(finalUrl.hostname)) {
+        return null;
+      }
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('image/')) return null;
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.byteLength < 512 || buf.byteLength > 10 * 1024 * 1024) return null;
+      return {
+        buffer: buf,
+        mimeType: ct.split(';')[0],
+        canonicalProxyUrl: `/api/media/proxy?url=${encodeURIComponent(parsed.toString())}`,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  type ServerCharacter3DAppearance = {
+    skinToneHex: string;
+    hairColorHex: string;
+    hairStyleType: 'short-cropped' | 'wavy-medium' | 'long' | 'bun-updo' | 'bald';
+    hasBeard: boolean;
+    beardColorHex?: string;
+    hasGlasses: boolean;
+    outfitColorHex: string;
+    secondaryOutfitHex: string;
+    outfitStyle: 'suit' | 'casual' | 'traditional' | 'sporty' | 'jacket';
+    bodyBuild: 'slim' | 'average' | 'broad';
+    faceCrop: { cx: number; cy: number; size: number };
+  };
+
+  const DEFAULT_CHAR_3D_APPEARANCE: ServerCharacter3DAppearance = {
+    skinToneHex: '#b9835b',
+    hairColorHex: '#1f1916',
+    hairStyleType: 'short-cropped',
+    hasBeard: false,
+    hasGlasses: false,
+    outfitColorHex: '#1e3a5f',
+    secondaryOutfitHex: '#1f2937',
+    outfitStyle: 'jacket',
+    bodyBuild: 'average',
+    faceCrop: { cx: 0.5, cy: 0.38, size: 0.58 },
+  };
+
+  const sanitizeHexColor = (val: unknown, fallback: string): string => {
+    const s = String(val || '').trim();
+    return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : fallback;
+  };
+
+  const clampNum = (val: unknown, min: number, max: number, fallback: number): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+  };
+
+  const sanitizeCharacter3DAppearance = (
+    raw: Record<string, unknown> | null | undefined
+  ): ServerCharacter3DAppearance => {
+    if (!raw || typeof raw !== 'object') return { ...DEFAULT_CHAR_3D_APPEARANCE };
+    const hairStyles = new Set(['short-cropped', 'wavy-medium', 'long', 'bun-updo', 'bald']);
+    const outfitStyles = new Set(['suit', 'casual', 'traditional', 'sporty', 'jacket']);
+    const builds = new Set(['slim', 'average', 'broad']);
+    const cropRaw = (raw.faceCrop || {}) as Record<string, unknown>;
+    return {
+      skinToneHex: sanitizeHexColor(raw.skinToneHex, DEFAULT_CHAR_3D_APPEARANCE.skinToneHex),
+      hairColorHex: sanitizeHexColor(raw.hairColorHex, DEFAULT_CHAR_3D_APPEARANCE.hairColorHex),
+      hairStyleType: (hairStyles.has(String(raw.hairStyleType || ''))
+        ? String(raw.hairStyleType)
+        : 'short-cropped') as ServerCharacter3DAppearance['hairStyleType'],
+      hasBeard: Boolean(raw.hasBeard),
+      beardColorHex: sanitizeHexColor(raw.beardColorHex, sanitizeHexColor(raw.hairColorHex, '#1f1916')),
+      hasGlasses: Boolean(raw.hasGlasses),
+      outfitColorHex: sanitizeHexColor(raw.outfitColorHex, DEFAULT_CHAR_3D_APPEARANCE.outfitColorHex),
+      secondaryOutfitHex: sanitizeHexColor(raw.secondaryOutfitHex, DEFAULT_CHAR_3D_APPEARANCE.secondaryOutfitHex),
+      outfitStyle: (outfitStyles.has(String(raw.outfitStyle || ''))
+        ? String(raw.outfitStyle)
+        : 'jacket') as ServerCharacter3DAppearance['outfitStyle'],
+      bodyBuild: (builds.has(String(raw.bodyBuild || ''))
+        ? String(raw.bodyBuild)
+        : 'average') as ServerCharacter3DAppearance['bodyBuild'],
+      faceCrop: {
+        cx: clampNum(cropRaw.cx, 0.15, 0.85, 0.5),
+        cy: clampNum(cropRaw.cy, 0.15, 0.78, 0.42),
+        size: clampNum(cropRaw.size, 0.25, 0.96, 0.62),
+      },
+    };
+  };
+
+  const analyzeCharacterPortraitWithVision = async (
+    buffer: Buffer,
+    mimeType: string
+  ): Promise<ServerCharacter3DAppearance> => {
+    try {
+      const response = await generateWithFreeTextModel(
+        (model) => ({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: mimeType.includes('png')
+                      ? 'image/png'
+                      : mimeType.includes('webp')
+                        ? 'image/webp'
+                        : 'image/jpeg',
+                    data: buffer.toString('base64'),
+                  },
+                },
+                {
+                  text: `Analyze this portrait photo for a 3D animated character rig. Return strict JSON:
+- skinToneHex: exact #RRGGBB warm/cool mid-tone skin color visible on cheeks/forehead
+- hairColorHex: exact #RRGGBB hair color
+- hairStyleType: one of "short-cropped" | "wavy-medium" | "long" | "bun-updo" | "bald"
+- hasBeard: boolean (true if noticeable beard or thick mustache)
+- beardColorHex: #RRGGBB color
+- hasGlasses: boolean
+- outfitColorHex: #RRGGBB primary shirt/jacket color visible (or a flattering dark-blue/neutral #1e3a5f if no clothing visible)
+- secondaryOutfitHex: #RRGGBB matching trousers/bottom color (#1e293b if unknown)
+- outfitStyle: one of "suit" | "casual" | "traditional" | "sporty" | "jacket"
+- bodyBuild: one of "slim" | "average" | "broad"
+- faceCrop: { cx: number (0..1 horizontal center of face between ears), cy: number (0..1 vertical center between forehead and chin), size: number (0.25..0.95 square width fraction covering forehead to chin & cheek to cheek tightly) }`,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction:
+              'You are a 3D character artist scanning a real person portrait to build an accurate articulated 3D character rig. Estimate exact natural colors (hex) and normalized face bounding box coordinates so the person\'s real face maps dead-center onto the 3D head mesh.',
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                skinToneHex: { type: Type.STRING },
+                hairColorHex: { type: Type.STRING },
+                hairStyleType: {
+                  type: Type.STRING,
+                  enum: ['short-cropped', 'wavy-medium', 'long', 'bun-updo', 'bald'],
+                },
+                hasBeard: { type: Type.BOOLEAN },
+                beardColorHex: { type: Type.STRING },
+                hasGlasses: { type: Type.BOOLEAN },
+                outfitColorHex: { type: Type.STRING },
+                secondaryOutfitHex: { type: Type.STRING },
+                outfitStyle: {
+                  type: Type.STRING,
+                  enum: ['suit', 'casual', 'traditional', 'sporty', 'jacket'],
+                },
+                bodyBuild: {
+                  type: Type.STRING,
+                  enum: ['slim', 'average', 'broad'],
+                },
+                faceCrop: {
+                  type: Type.OBJECT,
+                  properties: {
+                    cx: { type: Type.NUMBER },
+                    cy: { type: Type.NUMBER },
+                    size: { type: Type.NUMBER },
+                  },
+                  required: ['cx', 'cy', 'size'],
+                },
+              },
+              required: [
+                'skinToneHex',
+                'hairColorHex',
+                'hairStyleType',
+                'hasBeard',
+                'hasGlasses',
+                'outfitColorHex',
+                'secondaryOutfitHex',
+                'outfitStyle',
+                'bodyBuild',
+                'faceCrop',
+              ],
+            },
+          },
+        }),
+        { preferFastFirst: true, primaryTimeoutMs: 12000, fallbackTimeoutMs: 9000 }
+      );
+      const parsed = JSON.parse(response.text || '{}') as Record<string, unknown>;
+      return sanitizeCharacter3DAppearance(parsed);
+    } catch {
+      return { ...DEFAULT_CHAR_3D_APPEARANCE };
+    }
+  };
+
+  // Stage 4A-Character Step 1: Design Locked Character Bible + Vision-Analyzed 3D Character Rigs
+  router.post('/agents/design-character-bible', async (req: Request, res: Response) => {
+    try {
+      const {
+        projectTitle = 'Untitled Film',
+        storySummary = '',
+        characterNameHint = '',
+        characterDescriptionHint = '',
+        referenceImageDataUrl = '',
+        attachedCharacters = [],
+        directAnimateMode = true,
+        aspectRatio = '9:16',
+        language = 'en',
+        seedHint,
+      }: {
+        projectTitle?: string;
+        storySummary?: string;
+        characterNameHint?: string;
+        characterDescriptionHint?: string;
+        referenceImageDataUrl?: string;
+        attachedCharacters?: {
+          id?: string;
+          name?: string;
+          role?: string;
+          imageDataUrl?: string;
+        }[];
+        directAnimateMode?: boolean;
+        aspectRatio?: string;
+        language?: string;
+        seedHint?: number;
+      } = req.body ?? {};
+
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
+      const safeSeed =
+        typeof seedHint === 'number' && Number.isFinite(seedHint) && seedHint > 0
+          ? Math.floor(seedHint % 999999)
+          : Math.floor(100000 + crypto.randomInt(899999));
+
+      // Validate up to 4 attached character portraits (strict JPEG/PNG/WebP, <= 4 MB each)
+      const validatedAttached: {
+        id: string;
+        name: string;
+        role: string;
+        portraitUrl: string;
+        appearance3d?: ServerCharacter3DAppearance;
+      }[] = [];
+      if (Array.isArray(attachedCharacters)) {
+        for (const item of attachedCharacters.slice(0, 4)) {
+          if (!item?.imageDataUrl || typeof item.imageDataUrl !== 'string') continue;
+          const checked = await fetchValidatedImageBuffer(item.imageDataUrl);
+          if (!checked) {
+            res.status(400).json({
+              error: 'Every attached character image must be a valid JPEG, PNG, or WebP under 4 MB.',
+            });
+            return;
+          }
+          const appearance3d = await analyzeCharacterPortraitWithVision(
+            checked.buffer,
+            checked.mimeType
+          );
+          validatedAttached.push({
+            id: String(item.id || `char-${validatedAttached.length + 1}`).slice(0, 40),
+            name: String(item.name || `Character ${validatedAttached.length + 1}`).slice(0, 64),
+            role: String(item.role || (validatedAttached.length === 0 ? 'Lead' : 'Supporting Cast')).slice(0, 64),
+            portraitUrl: checked.canonicalProxyUrl,
+            appearance3d,
+          });
+        }
+      }
+
+      // Legacy single-portrait compatibility
+      if (
+        validatedAttached.length === 0 &&
+        referenceImageDataUrl &&
+        typeof referenceImageDataUrl === 'string'
+      ) {
+        const checked = await fetchValidatedImageBuffer(referenceImageDataUrl);
+        if (!checked) {
+          res.status(400).json({
+            error: 'Reference portrait must be a valid JPEG, PNG, or WebP image under 4 MB.',
+          });
+          return;
+        }
+        const appearance3d = await analyzeCharacterPortraitWithVision(
+          checked.buffer,
+          checked.mimeType
+        );
+        validatedAttached.push({
+          id: 'char-1',
+          name: String(characterNameHint || 'Lead Character').slice(0, 64),
+          role: 'Lead',
+          portraitUrl: checked.canonicalProxyUrl,
+          appearance3d,
+        });
+      }
+
+      const validUserPortrait = validatedAttached[0]?.portraitUrl;
+      const castRosterSummary =
+        validatedAttached.length > 0
+          ? validatedAttached.map((c, i) => `${i + 1}. ${c.name} (${c.role})`).join('; ')
+          : 'None uploaded';
+
+      const directorRes = await callNemotron3JsonDirector({
+        systemInstruction:
+          'You are NVIDIA Nemotron 3 Casting & Character Continuity Supervisor for photorealistic AI animated videos. Design a cohesive cast Bible matching the story and any attached character portraits verbatim.',
+        userPrompt: `Design a locked Character Bible for a multi-scene animated video starring our character(s).
+
+Project Title: ${projectTitle}
+Story Summary: ${String(storySummary || projectTitle).slice(0, 1200)}
+Language Context: ${langMeta.name}
+Attached Characters (${validatedAttached.length}): ${castRosterSummary}
+Requested Lead Name (if given): ${String(characterNameHint || validatedAttached[0]?.name || '').slice(0, 80) || 'Choose a fitting realistic name'}
+Requested Appearance / Outfit Notes (if given): ${String(characterDescriptionHint || '').slice(0, 400) || 'Design an authentic, relatable cinematic lead matching the story'}
+Direct Animate Attached Portraits?: ${validUserPortrait ? (directAnimateMode ? 'Yes — animate the exact attached character photos directly into video clips.' : 'No — re-stage portraits into scene environments first, then animate.') : 'No attached portraits.'}
+
+Return strict JSON with:
+- name (string)
+- role (string, 2-5 words)
+- ageRange (string, e.g. "Early 30s")
+- appearanceSummary (string, 1 crisp sentence)
+- facialFeatures (string, exact locked face details)
+- hairStyle (string, exact hair style)
+- wardrobeLock (string, exact clothing items/colors)
+- voiceToneHint (string, 4-8 words)
+- basePortraitPrompt (string, 35-55 word ENGLISH photorealistic 85mm studio portrait prompt, no text, no watermark)
+- continuityRules (array of 3-4 short strict visual rules to animate these characters consistently across all scenes).`,
+        geminiFallbackSchema: {
+          type: Type.OBJECT,
+          properties: {
+            name: { type: Type.STRING },
+            role: { type: Type.STRING },
+            ageRange: { type: Type.STRING },
+            appearanceSummary: { type: Type.STRING },
+            facialFeatures: { type: Type.STRING },
+            hairStyle: { type: Type.STRING },
+            wardrobeLock: { type: Type.STRING },
+            voiceToneHint: { type: Type.STRING },
+            basePortraitPrompt: { type: Type.STRING },
+            continuityRules: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: [
+            'name',
+            'role',
+            'ageRange',
+            'appearanceSummary',
+            'facialFeatures',
+            'hairStyle',
+            'wardrobeLock',
+            'basePortraitPrompt',
+            'continuityRules',
+          ],
+        },
+      });
+
+      const d = directorRes.data;
+      const basePortraitPrompt = String(
+        d.basePortraitPrompt ||
+          `Photorealistic 85mm cinematic portrait of ${String(d.name || 'lead character')}, ${String(d.ageRange || 'early 30s')}, ${String(d.facialFeatures || 'warm expressive eyes, natural skin texture')}, ${String(d.hairStyle || 'dark wavy hair')}, wearing ${String(d.wardrobeLock || 'dark linen jacket')}, soft neutral studio lighting, facing camera, shallow depth of field, raw photography, no text, no watermark`
+      ).slice(0, 520);
+
+      let masterPortraitUrl = validUserPortrait;
+      let portraitProvider =
+        validatedAttached.length > 1
+          ? `${validatedAttached.length} Attached Characters`
+          : validUserPortrait
+            ? 'Attached Character Portrait'
+            : undefined;
+
+      if (!masterPortraitUrl) {
+        const portraitDims = aspectRatio === '16:9' ? { w: 768, h: 768 } : { w: 640, h: 832 };
+        const generated = await generateSeededFluxImage(
+          basePortraitPrompt,
+          portraitDims.w,
+          portraitDims.h,
+          safeSeed
+        );
+        if (generated) {
+          masterPortraitUrl = `/api/media/proxy?url=${encodeURIComponent(generated.url)}`;
+          portraitProvider = generated.provider;
+        }
+      }
+
+      const rawRules = Array.isArray(d.continuityRules)
+        ? d.continuityRules.filter((x): x is string => typeof x === 'string').slice(0, 4)
+        : [];
+
+      res.json({
+        characterBible: {
+          name: String(
+            validatedAttached[0]?.name || d.name || characterNameHint || 'Lead Protagonist'
+          ).slice(0, 64),
+          role: String(validatedAttached[0]?.role || d.role || 'Video Lead').slice(0, 64),
+          ageRange: String(d.ageRange || 'Early 30s').slice(0, 40),
+          appearanceSummary: String(
+            d.appearanceSummary || 'Natural, authentic cinematic lead.'
+          ).slice(0, 220),
+          facialFeatures: String(
+            d.facialFeatures || 'Warm expressive eyes, natural skin texture, balanced jawline.'
+          ).slice(0, 260),
+          hairStyle: String(d.hairStyle || 'Natural styled dark hair').slice(0, 140),
+          wardrobeLock: String(
+            d.wardrobeLock || characterDescriptionHint || 'Consistent signature outfit'
+          ).slice(0, 220),
+          voiceToneHint: String(d.voiceToneHint || 'Warm, grounded natural delivery').slice(0, 80),
+          seed: safeSeed,
+          basePortraitPrompt,
+          continuityRules:
+            rawRules.length > 0
+              ? rawRules
+              : [
+                  'Animate directly from attached character portrait(s) to preserve exact face & outfit.',
+                  'Maintain consistent lighting, natural breathing motion, and stabilized camera movement.',
+                  'Cycle smoothly across all attached characters for cohesive storytelling.',
+                ],
+          masterPortraitUrl,
+          portraitProvider: portraitProvider || 'Identity Descriptor Lock',
+          directorModelLabel: directorRes.modelLabel,
+          userUploadedReference: Boolean(validUserPortrait),
+          directAnimateMode: Boolean(directAnimateMode),
+          appearance3d: validatedAttached[0]?.appearance3d,
+          attachedCharacters: validatedAttached.length > 0 ? validatedAttached : undefined,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Stage 4A-Character Step 2: Per-Scene Animated Video from Attached Character(s)
+  // Pipeline:
+  //   1. Pick the matching attached character (round-robin or Nemotron 3 choice across 1-4 attached portraits)
+  //   2. NVIDIA Nemotron 3 Director (free Gemini fallback) crafts motion & optional scene-staging prompts
+  //   3. If directAnimateMode is ON with attached portrait(s): animate EXACT attached photo directly!
+  //      Otherwise: FLUX.1-Kontext -> PuLID-FLUX -> Seed-Locked FLUX -> Attached portrait fallback
+  //   4. Video Synthesis: Verified Free Wan 2.2 / Wan 2.1 / LTX-Video / First-Last-Frame I2V Spaces
+  //      -> Honest local FFmpeg H.264 animated motion MP4 synthesis (never returns a dead static image!)
+  router.post('/agents/generate-character-scene', async (req: Request, res: Response) => {
+    try {
+      const {
+        sceneTitle = 'Character Scene',
+        exactVisualSubject = '',
+        shotPrompt = '',
+        narration = '',
+        colorGrade = 'cinematic-teal',
+        aspectRatio = '9:16',
+        sceneIndex = 0,
+        characterBible,
+        attachedCharacters = [],
+        directAnimateMode,
+        preferredCharacterIndex,
+        forceCloudVideo = false,
+        skipRemoteVideo = false,
+      }: {
+        sceneTitle?: string;
+        exactVisualSubject?: string;
+        shotPrompt?: string;
+        narration?: string;
+        colorGrade?: string;
+        aspectRatio?: string;
+        sceneIndex?: number;
+        characterBible?: {
+          name?: string;
+          role?: string;
+          ageRange?: string;
+          appearanceSummary?: string;
+          facialFeatures?: string;
+          hairStyle?: string;
+          wardrobeLock?: string;
+          seed?: number;
+          masterPortraitUrl?: string;
+          basePortraitPrompt?: string;
+          directAnimateMode?: boolean;
+          appearance3d?: ServerCharacter3DAppearance;
+          attachedCharacters?: {
+            id?: string;
+            name?: string;
+            role?: string;
+            portraitUrl?: string;
+            appearance3d?: ServerCharacter3DAppearance;
+          }[];
+        };
+        attachedCharacters?: { id?: string; name?: string; role?: string; imageDataUrl?: string }[];
+        directAnimateMode?: boolean;
+        preferredCharacterIndex?: number;
+        forceCloudVideo?: boolean;
+        skipRemoteVideo?: boolean;
+      } = req.body ?? {};
+
+      const genDimsMap: Record<string, { w: number; h: number }> = {
+        '16:9': { w: 832, h: 480 },
+        '9:16': { w: 480, h: 832 },
+        '1:1': { w: 640, h: 640 },
+        '4:5': { w: 576, h: 720 },
+      };
+      const genDims = genDimsMap[aspectRatio] || genDimsMap['9:16'];
+      const lockedSeed =
+        typeof characterBible?.seed === 'number' &&
+        Number.isFinite(characterBible.seed) &&
+        characterBible.seed > 0
+          ? Math.floor(characterBible.seed % 999999)
+          : 424242;
+
+      // Gather validated attached character images + 3D appearance descriptors
+      const castList: {
+        name: string;
+        role: string;
+        buffer: Buffer;
+        mimeType: string;
+        canonicalProxyUrl: string;
+        appearance3d?: ServerCharacter3DAppearance;
+      }[] = [];
+
+      const bibleCast = Array.isArray(characterBible?.attachedCharacters)
+        ? characterBible!.attachedCharacters
+        : [];
+
+      const rawCast =
+        Array.isArray(attachedCharacters) && attachedCharacters.length > 0
+          ? attachedCharacters.slice(0, 4).map((c, idx) => ({
+              name: c.name,
+              role: c.role,
+              url: c.imageDataUrl,
+              appearance3d: bibleCast[idx]?.appearance3d,
+            }))
+          : bibleCast.slice(0, 4).map((c) => ({
+              name: c.name,
+              role: c.role,
+              url: c.portraitUrl,
+              appearance3d: c.appearance3d,
+            }));
+
+      for (const entry of rawCast) {
+        if (!entry.url || typeof entry.url !== 'string') continue;
+        const checked = await fetchValidatedImageBuffer(entry.url);
+        if (checked) {
+          castList.push({
+            name: String(entry.name || `Character ${castList.length + 1}`).slice(0, 64),
+            role: String(entry.role || 'Cast').slice(0, 64),
+            buffer: checked.buffer,
+            mimeType: checked.mimeType,
+            canonicalProxyUrl: checked.canonicalProxyUrl,
+            appearance3d: entry.appearance3d,
+          });
+        }
+      }
+
+      // Legacy single masterPortraitUrl fallback
+      if (castList.length === 0 && characterBible?.masterPortraitUrl) {
+        const checked = await fetchValidatedImageBuffer(characterBible.masterPortraitUrl);
+        if (checked) {
+          castList.push({
+            name: String(characterBible.name || 'Lead Character').slice(0, 64),
+            role: String(characterBible.role || 'Lead').slice(0, 64),
+            buffer: checked.buffer,
+            mimeType: checked.mimeType,
+            canonicalProxyUrl: checked.canonicalProxyUrl,
+            appearance3d: characterBible.appearance3d,
+          });
+        }
+      }
+
+      const useDirectAnimate =
+        castList.length > 0 &&
+        (typeof directAnimateMode === 'boolean'
+          ? directAnimateMode
+          : characterBible?.directAnimateMode !== false);
+
+      const defaultCharIdx =
+        typeof preferredCharacterIndex === 'number' &&
+        preferredCharacterIndex >= 0 &&
+        preferredCharacterIndex < castList.length
+          ? preferredCharacterIndex
+          : castList.length > 0
+            ? Math.abs(Number(sceneIndex)) % castList.length
+            : -1;
+
+      const castDescription =
+        castList.length > 0
+          ? castList.map((c, idx) => `[${idx}] ${c.name} (${c.role})`).join(', ')
+          : String(characterBible?.name || 'the protagonist');
+
+      const charDesc = [
+        characterBible?.ageRange,
+        characterBible?.appearanceSummary,
+        characterBible?.facialFeatures,
+        characterBible?.hairStyle,
+        characterBible?.wardrobeLock ? `wearing ${characterBible.wardrobeLock}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+      // Step 1: NVIDIA Nemotron 3 Director Agent (automatic Gemini fallback) directs full 3D character action + 3D world!
+      const directorRes = await callNemotron3JsonDirector({
+        systemInstruction:
+          'You are NVIDIA Nemotron 3 3D Animation Director creating real-time articulated 3D animated character scenes. Match each character\'s physical action, facial expression, camera shot, and 3D world environment precisely to the story narration.',
+        userPrompt: `Direct 3D Animated Character Shot #${Number(sceneIndex) + 1}.
+
+AVAILABLE CAST: ${castDescription}
+${charDesc ? `LEAD DESCRIPTION: ${charDesc}` : ''}
+SCENE TITLE: ${sceneTitle}
+VISUAL SETTING: ${exactVisualSubject || sceneTitle}
+SHOT NOTE: ${shotPrompt || sceneTitle}
+NARRATION: "${narration || sceneTitle}"
+COLOR GRADE: ${colorGrade}
+ASPECT RATIO: ${aspectRatio}
+
+Return strict JSON with:
+- characterIndex: integer index from AVAILABLE CAST (default ${Math.max(0, defaultCharIdx)})
+- framing: one of "close-up" | "medium-shot" | "over-shoulder" | "wide-establishing" | "two-shot"
+- storyAction: one of "walk-and-talk" | "present-explain" | "wave-greet" | "hero-stride" | "point-reveal" | "thoughtful-nod" | "celebrate" | "dialogue-two-shot"
+- cameraShot: one of "medium-hero" | "close-up-dialogue" | "full-body-walk" | "orbit-showcase" | "two-shot"
+- expression: one of "confident" | "warm-smile" | "serious" | "excited" | "thoughtful"
+- archetype: 3D world setting matching the story, one of "royal-palace" | "nature-water" | "futuristic-city" | "space-cosmos" | "cyber-network" | "green-energy" | "bio-science" | "mountain-journey" | "epic-battlefield-fire" | "cinematic-studio"
+- lightingMood: one of "golden-hour" | "twilight-glow" | "night-neon" | "sunlit-day" | "dramatic-ember"
+- cameraRig: one of "dolly-in" | "orbit-hero" | "crane-reveal" | "flythrough" | "low-angle-pan"
+- particleStyle: one of "embers" | "dust-motes" | "stars" | "rain-sparks" | "fireflies" | "data-nodes"
+- keyLightHex: #RRGGBB
+- rimLightHex: #RRGGBB
+- fogHex: #RRGGBB
+- groundHex: #RRGGBB
+- accentHex: #RRGGBB
+- kontextEditPrompt: 30-45 word ENGLISH edit prompt preserving exact face/outfit for optional cloud AI video.
+- fullPhotorealPrompt: 35-55 word ENGLISH photorealistic film prompt matching character and setting.
+- wanMotionPrompt: 20-35 word ENGLISH motion prompt describing the character's animated action.
+- directorNote: 1 short sentence describing the 3D character performance and setting.`,
+        geminiFallbackSchema: {
+          type: Type.OBJECT,
+          properties: {
+            characterIndex: { type: Type.INTEGER },
+            framing: {
+              type: Type.STRING,
+              enum: ['close-up', 'medium-shot', 'over-shoulder', 'wide-establishing', 'two-shot'],
+            },
+            storyAction: {
+              type: Type.STRING,
+              enum: [
+                'walk-and-talk',
+                'present-explain',
+                'wave-greet',
+                'hero-stride',
+                'point-reveal',
+                'thoughtful-nod',
+                'celebrate',
+                'dialogue-two-shot',
+              ],
+            },
+            cameraShot: {
+              type: Type.STRING,
+              enum: ['medium-hero', 'close-up-dialogue', 'full-body-walk', 'orbit-showcase', 'two-shot'],
+            },
+            expression: {
+              type: Type.STRING,
+              enum: ['confident', 'warm-smile', 'serious', 'excited', 'thoughtful'],
+            },
+            archetype: {
+              type: Type.STRING,
+              enum: [
+                'royal-palace',
+                'nature-water',
+                'futuristic-city',
+                'space-cosmos',
+                'cyber-network',
+                'green-energy',
+                'bio-science',
+                'mountain-journey',
+                'epic-battlefield-fire',
+                'cinematic-studio',
+              ],
+            },
+            lightingMood: {
+              type: Type.STRING,
+              enum: ['golden-hour', 'twilight-glow', 'night-neon', 'sunlit-day', 'dramatic-ember'],
+            },
+            cameraRig: {
+              type: Type.STRING,
+              enum: ['dolly-in', 'orbit-hero', 'crane-reveal', 'flythrough', 'low-angle-pan'],
+            },
+            particleStyle: {
+              type: Type.STRING,
+              enum: ['embers', 'dust-motes', 'stars', 'rain-sparks', 'fireflies', 'data-nodes'],
+            },
+            keyLightHex: { type: Type.STRING },
+            rimLightHex: { type: Type.STRING },
+            fogHex: { type: Type.STRING },
+            groundHex: { type: Type.STRING },
+            accentHex: { type: Type.STRING },
+            kontextEditPrompt: { type: Type.STRING },
+            fullPhotorealPrompt: { type: Type.STRING },
+            wanMotionPrompt: { type: Type.STRING },
+            directorNote: { type: Type.STRING },
+          },
+          required: [
+            'characterIndex',
+            'framing',
+            'storyAction',
+            'cameraShot',
+            'expression',
+            'archetype',
+            'lightingMood',
+            'cameraRig',
+            'particleStyle',
+            'directorNote',
+          ],
+        },
+      });
+
+      const dir = directorRes.data;
+      const framingValues = new Set([
+        'close-up',
+        'medium-shot',
+        'over-shoulder',
+        'wide-establishing',
+        'two-shot',
+      ]);
+      const framing = framingValues.has(String(dir.framing || ''))
+        ? (String(dir.framing) as
+            | 'close-up'
+            | 'medium-shot'
+            | 'over-shoulder'
+            | 'wide-establishing'
+            | 'two-shot')
+        : 'medium-shot';
+
+      const storyActions = new Set([
+        'walk-and-talk',
+        'present-explain',
+        'wave-greet',
+        'hero-stride',
+        'point-reveal',
+        'thoughtful-nod',
+        'celebrate',
+        'dialogue-two-shot',
+      ]);
+      const cameraShots = new Set([
+        'medium-hero',
+        'close-up-dialogue',
+        'full-body-walk',
+        'orbit-showcase',
+        'two-shot',
+      ]);
+      const expressions = new Set(['confident', 'warm-smile', 'serious', 'excited', 'thoughtful']);
+
+      const dirIdx = Number(dir.characterIndex);
+      const selectedIdx =
+        castList.length === 0
+          ? -1
+          : Number.isInteger(dirIdx) && dirIdx >= 0 && dirIdx < castList.length
+            ? dirIdx
+            : Math.max(0, defaultCharIdx);
+
+      const primaryChar = selectedIdx >= 0 ? castList[selectedIdx] : null;
+      const secondaryChar =
+        castList.length >= 2 &&
+        (framing === 'two-shot' ||
+          String(dir.storyAction) === 'dialogue-two-shot' ||
+          Number(sceneIndex) % 2 === 1)
+          ? castList[(selectedIdx + 1) % castList.length]
+          : null;
+
+      // Ensure 3D appearance & face crop exist (analyze with Vision only if missing)
+      const primaryAppearance3d =
+        primaryChar?.appearance3d ||
+        (primaryChar
+          ? await analyzeCharacterPortraitWithVision(primaryChar.buffer, primaryChar.mimeType)
+          : characterBible?.appearance3d || { ...DEFAULT_CHAR_3D_APPEARANCE });
+      const secondaryAppearance3d = secondaryChar
+        ? secondaryChar.appearance3d ||
+          (await analyzeCharacterPortraitWithVision(secondaryChar.buffer, secondaryChar.mimeType))
+        : undefined;
+
+      const defaultActions = [
+        'wave-greet',
+        'walk-and-talk',
+        'present-explain',
+        'point-reveal',
+        'hero-stride',
+        'celebrate',
+      ] as const;
+      const storyAction = (
+        storyActions.has(String(dir.storyAction || ''))
+          ? String(dir.storyAction)
+          : secondaryChar
+            ? 'dialogue-two-shot'
+            : defaultActions[Math.abs(Number(sceneIndex)) % defaultActions.length]
+      ) as
+        | 'walk-and-talk'
+        | 'present-explain'
+        | 'wave-greet'
+        | 'hero-stride'
+        | 'point-reveal'
+        | 'thoughtful-nod'
+        | 'celebrate'
+        | 'dialogue-two-shot';
+
+      const cameraShot = (
+        cameraShots.has(String(dir.cameraShot || ''))
+          ? String(dir.cameraShot)
+          : secondaryChar
+            ? 'two-shot'
+            : storyAction === 'walk-and-talk' || storyAction === 'hero-stride'
+              ? 'full-body-walk'
+              : 'medium-hero'
+      ) as 'medium-hero' | 'close-up-dialogue' | 'full-body-walk' | 'orbit-showcase' | 'two-shot';
+
+      const expression = (
+        expressions.has(String(dir.expression || '')) ? String(dir.expression) : 'confident'
+      ) as 'confident' | 'warm-smile' | 'serious' | 'excited' | 'thoughtful';
+
+      const archetypeSet = new Set([
+        'royal-palace',
+        'nature-water',
+        'futuristic-city',
+        'space-cosmos',
+        'cyber-network',
+        'green-energy',
+        'bio-science',
+        'mountain-journey',
+        'epic-battlefield-fire',
+        'cinematic-studio',
+      ]);
+      const lightingSet = new Set([
+        'golden-hour',
+        'twilight-glow',
+        'night-neon',
+        'sunlit-day',
+        'dramatic-ember',
+      ]);
+      const rigSet = new Set(['dolly-in', 'orbit-hero', 'crane-reveal', 'flythrough', 'low-angle-pan']);
+      const particleSet = new Set(['embers', 'dust-motes', 'stars', 'rain-sparks', 'fireflies', 'data-nodes']);
+
+      const three3dSpec = {
+        archetype: (archetypeSet.has(String(dir.archetype || ''))
+          ? String(dir.archetype)
+          : 'cinematic-studio') as
+          | 'royal-palace'
+          | 'nature-water'
+          | 'futuristic-city'
+          | 'space-cosmos'
+          | 'cyber-network'
+          | 'green-energy'
+          | 'bio-science'
+          | 'mountain-journey'
+          | 'epic-battlefield-fire'
+          | 'cinematic-studio',
+        lightingMood: (lightingSet.has(String(dir.lightingMood || ''))
+          ? String(dir.lightingMood)
+          : 'golden-hour') as
+          | 'golden-hour'
+          | 'twilight-glow'
+          | 'night-neon'
+          | 'sunlit-day'
+          | 'dramatic-ember',
+        cameraRig: (rigSet.has(String(dir.cameraRig || ''))
+          ? String(dir.cameraRig)
+          : 'orbit-hero') as 'dolly-in' | 'orbit-hero' | 'crane-reveal' | 'flythrough' | 'low-angle-pan',
+        heroTitleHint: sceneTitle.slice(0, 60),
+        keyLightHex: sanitizeHexColor(dir.keyLightHex, '#ffd6a1'),
+        rimLightHex: sanitizeHexColor(dir.rimLightHex, '#38bdf8'),
+        fogHex: sanitizeHexColor(dir.fogHex, '#182436'),
+        groundHex: sanitizeHexColor(dir.groundHex, '#1f2937'),
+        accentHex: sanitizeHexColor(dir.accentHex, '#3b82f6'),
+        waterReflective: String(dir.archetype) === 'nature-water' || String(dir.archetype) === 'royal-palace',
+        particleStyle: (particleSet.has(String(dir.particleStyle || ''))
+          ? String(dir.particleStyle)
+          : 'dust-motes') as 'embers' | 'dust-motes' | 'stars' | 'rain-sparks' | 'fireflies' | 'data-nodes',
+      };
+
+      const selectedCharName =
+        primaryChar?.name || String(characterBible?.name || 'Lead Character').slice(0, 64);
+      const selectedCharRole =
+        primaryChar?.role || String(characterBible?.role || 'Lead').slice(0, 64);
+
+      const kontextPrompt = String(
+        dir.kontextEditPrompt ||
+          `Keep the exact same person from the reference image (identical face, hair, age, skin tone, and outfit) and place them in ${exactVisualSubject || sceneTitle}, natural candid pose, 35mm cinema lighting, no text, no watermark`
+      ).slice(0, 520);
+
+      const fullPhotorealPrompt = String(
+        dir.fullPhotorealPrompt ||
+          `Photorealistic 35mm cinema film still of ${selectedCharName}, ${charDesc}, inside ${exactVisualSubject || sceneTitle}, ${framing}, natural film lighting, raw photography, no text, no watermark`
+      ).slice(0, 560);
+
+      const wanMotionPrompt = String(
+        dir.wanMotionPrompt ||
+          `3D animated character performing ${storyAction} inside ${three3dSpec.archetype}, expressive eyes, natural breathing, smooth camera movement`
+      ).slice(0, 320);
+
+      // Step 2: Select start keyframe (either exact attached portrait in direct-animate mode, or staged via Kontext/PuLID/FLUX)
+      let keyframeUrl: string | undefined;
+      let keyframeBuf: Buffer | null = null;
+      let keyframeMime = 'image/jpeg';
+      let identitySource = 'Seed-Locked Character Bible';
+      let usedAttachedPortrait = false;
+      let imageTier: 'kontext' | 'pulid' | 'seed-flux' | 'reference' = 'reference';
+
+      if (useDirectAnimate && primaryChar) {
+        keyframeUrl = primaryChar.canonicalProxyUrl;
+        keyframeBuf = primaryChar.buffer;
+        keyframeMime = primaryChar.mimeType;
+        identitySource = `Attached Portrait · ${primaryChar.name}`;
+        usedAttachedPortrait = true;
+        imageTier = 'reference';
+      } else {
+        // Re-stage character into new scene environment first (optional mode)
+        if (primaryChar) {
+          const kontextHost = 'black-forest-labs-flux-1-kontext-dev.hf.space';
+          const uploadedPath = await uploadFileToGradioSpace(
+            kontextHost,
+            primaryChar.buffer,
+            primaryChar.mimeType,
+            'character_ref'
+          );
+          if (uploadedPath) {
+            const kontextFd = buildGradioFileData(
+              kontextHost,
+              uploadedPath,
+              primaryChar.mimeType,
+              primaryChar.buffer.byteLength,
+              'character_ref'
+            );
+            const result = await callPublicGradioSpace(
+              kontextHost,
+              'infer',
+              [kontextFd, kontextPrompt, lockedSeed, false, 2.5, 20],
+              22000
+            );
+            const outItem = result?.[0] as { url?: string } | undefined;
+            const outUrl = outItem?.url;
+            if (typeof outUrl === 'string' && outUrl.startsWith('https://')) {
+              const downloaded = await fetchValidatedImageBuffer(outUrl);
+              if (downloaded) {
+                keyframeUrl = downloaded.canonicalProxyUrl;
+                keyframeBuf = downloaded.buffer;
+                keyframeMime = downloaded.mimeType;
+                identitySource = 'FLUX.1-Kontext Identity Lock';
+                imageTier = 'kontext';
+              }
+            }
+          }
+        }
+
+        if (!keyframeUrl && primaryChar) {
+          const pulidHost = 'yanze-pulid-flux.hf.space';
+          const uploadedPath = await uploadFileToGradioSpace(
+            pulidHost,
+            primaryChar.buffer,
+            primaryChar.mimeType,
+            'character_id'
+          );
+          if (uploadedPath) {
+            const pulidFd = buildGradioFileData(
+              pulidHost,
+              uploadedPath,
+              primaryChar.mimeType,
+              primaryChar.buffer.byteLength,
+              'character_id'
+            );
+            const result = await callPublicGradioSpace(
+              pulidHost,
+              'generate_image',
+              [
+                fullPhotorealPrompt,
+                pulidFd,
+                1,
+                4,
+                String(lockedSeed),
+                1,
+                genDims.w,
+                genDims.h,
+                18,
+                0.95,
+                'bad quality, worst quality, text, signature, watermark, extra limbs, distorted face, cartoon, anime',
+                1,
+                512,
+              ],
+              22000
+            );
+            const outItem = result?.[0] as { url?: string } | undefined;
+            const outUrl = outItem?.url;
+            if (typeof outUrl === 'string' && outUrl.startsWith('https://')) {
+              const downloaded = await fetchValidatedImageBuffer(outUrl);
+              if (downloaded) {
+                keyframeUrl = downloaded.canonicalProxyUrl;
+                keyframeBuf = downloaded.buffer;
+                keyframeMime = downloaded.mimeType;
+                identitySource = 'PuLID-FLUX Face ID Lock';
+                imageTier = 'pulid';
+              }
+            }
+          }
+        }
+
+        if (!keyframeUrl) {
+          const seeded = await generateSeededFluxImage(
+            fullPhotorealPrompt,
+            genDims.w,
+            genDims.h,
+            lockedSeed
+          );
+          if (seeded) {
+            keyframeUrl = `/api/media/proxy?url=${encodeURIComponent(seeded.url)}`;
+            keyframeBuf = seeded.buffer;
+            keyframeMime = seeded.mimeType;
+            identitySource = seeded.provider;
+            imageTier = 'seed-flux';
+          }
+        }
+
+        if (!keyframeUrl && primaryChar) {
+          keyframeUrl = primaryChar.canonicalProxyUrl;
+          keyframeBuf = primaryChar.buffer;
+          keyframeMime = primaryChar.mimeType;
+          identitySource = `Attached Portrait · ${primaryChar.name}`;
+          usedAttachedPortrait = true;
+          imageTier = 'reference';
+        }
+      }
+
+      // Step 3: Real-time 3D Articulated Character Performance (plus optional cloud Wan 2.2 / LTX AI video when HF_TOKEN is configured or explicitly forced!)
+      let videoUrl: string | undefined;
+      let isRealAiVideo = false;
+      let videoStatusNote = '';
+      let renderMode:
+        | 'threejs-3d-character'
+        | 'kontext-wan-video'
+        | 'pulid-wan-video'
+        | 'wan22-i2v-video'
+        | 'wan21-i2v-video'
+        | 'ltx-i2v-video'
+        | 'wan-flf-video'
+        | 'motion-video-local'
+        | 'kontext-depth-3d'
+        | 'pulid-depth-3d'
+        | 'seed-flux-depth-3d'
+        | 'reference-depth-3d' = 'threejs-3d-character';
+
+      let engineLabel = `3D Animated Character · ${selectedCharName}${secondaryChar ? ` & ${secondaryChar.name}` : ''}`;
+
+      const hasHfToken = Boolean(process.env.HF_TOKEN?.trim());
+      if (keyframeBuf && !skipRemoteVideo && (hasHfToken || forceCloudVideo)) {
+        const aiVid = await generateFreeCharacterAiVideo({
+          startBuffer: keyframeBuf,
+          startMime: keyframeMime,
+          endBuffer: secondaryChar?.buffer || null,
+          endMime: secondaryChar?.mimeType,
+          motionPrompt: wanMotionPrompt,
+          genDims,
+          lockedSeed,
+          preferFlf: Boolean(secondaryChar && framing === 'two-shot'),
+        });
+
+        if (aiVid.videoUrl && aiVid.renderMode) {
+          videoUrl = aiVid.videoUrl;
+          isRealAiVideo = true;
+          renderMode =
+            imageTier === 'pulid'
+              ? 'pulid-wan-video'
+              : imageTier === 'kontext'
+                ? 'kontext-wan-video'
+                : aiVid.renderMode;
+          engineLabel = `${usedAttachedPortrait ? 'Attached Cast' : identitySource} + ${aiVid.spaceLabel}`;
+          videoStatusNote = `Cloud AI video generated by ${aiVid.spaceLabel}${secondaryChar ? ` (${selectedCharName} → ${secondaryChar.name})` : ` (${selectedCharName})`}.`;
+        } else {
+          videoStatusNote = `Built full 3D animated character (${storyAction.replace(/-/g, ' ')}) inside ${three3dSpec.archetype.replace(/-/g, ' ')} using exact attached face. (${aiVid.errorNote || 'Cloud queue busy'})`;
+        }
+      } else {
+        videoStatusNote = `3D animated ${selectedCharName}${secondaryChar ? ` & ${secondaryChar.name}` : ''} performing "${storyAction.replace(/-/g, ' ')}" inside a 3D ${three3dSpec.archetype.replace(/-/g, ' ')} world using exact attached face.`;
+      }
+
+      res.json({
+        characterMedia: {
+          renderMode,
+          videoUrl,
+          keyframeUrl,
+          secondaryFaceUrl: secondaryChar?.canonicalProxyUrl,
+          framing,
+          seed: lockedSeed,
+          kontextPrompt,
+          wanMotionPrompt,
+          directorNote: String(
+            dir.directorNote ||
+              `3D character ${selectedCharName} performs ${storyAction.replace(/-/g, ' ')} inside ${three3dSpec.archetype.replace(/-/g, ' ')}.`
+          ).slice(0, 220),
+          directorModelLabel: directorRes.modelLabel,
+          engineLabel,
+          identitySource,
+          characterName: selectedCharName,
+          characterRole: selectedCharRole,
+          usedAttachedPortrait,
+          isRealAiVideo,
+          videoStatusNote,
+          storyAction,
+          cameraShot,
+          expression,
+          appearance3d: primaryAppearance3d,
+          secondaryAppearance3d,
+          three3dSpec,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Stage 4A-HumanActors: Realistic Human-Look AI Video & Actors (100% Free AI)
+  //   1. Casting Director: Free Gemini / Nemotron designs a photorealistic cast sheet
+  //   2. Keyframe Engine: Free FLUX.1-schnell (seed-locked per actor, 35mm film realism)
+  //   3. Video Motion Engine: Free Lightricks/ltx-video-distilled I2V (real H.264 30fps MP4)
+  //      -> Fallback T2V on LTX-Video -> Optional HF_TOKEN Wan 2.2 -> Dual-Shot FLUX Cinema
+  // ---------------------------------------------------------------------------
+  const runFreeLtxHumanVideo = async (opts: {
+    mode: 'i2v' | 't2v';
+    prompt: string;
+    negativePrompt: string;
+    keyframeBuf?: Buffer | null;
+    keyframeMime?: string;
+    width: number;
+    height: number;
+    seed: number;
+  }): Promise<{ videoUrl?: string; errorNote?: string }> => {
+    const ltxHost = 'lightricks-ltx-video-distilled.hf.space';
+    const safeW = Math.max(320, Math.min(768, Math.round(opts.width / 32) * 32));
+    const safeH = Math.max(320, Math.min(768, Math.round(opts.height / 32) * 32));
+    const safeSeed = Math.abs(Math.floor(opts.seed || 42)) % 999999;
+
+    const extractLtxVideoUrl = (data: unknown[] | null): string | undefined => {
+      if (!data || !data[0]) return undefined;
+      const first = data[0] as { video?: { url?: string }; url?: string };
+      const rawUrl = first?.video?.url || first?.url;
+      if (typeof rawUrl === 'string' && rawUrl.startsWith('https://')) {
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol === 'https:' && isAllowedProxyMediaHost(parsed.hostname)) {
+            return `/api/media/proxy?url=${encodeURIComponent(rawUrl)}`;
+          }
+        } catch {
+          return undefined;
+        }
+      }
+      return undefined;
+    };
+
+    if (opts.mode === 'i2v' && opts.keyframeBuf && opts.keyframeBuf.byteLength > 1024) {
+      const mime = opts.keyframeMime || 'image/webp';
+      const uploadedPath = await uploadFileToGradioSpace(ltxHost, opts.keyframeBuf, mime, 'human_actor');
+      if (!uploadedPath) {
+        return { errorNote: 'Could not upload keyframe to free LTX-Video Space' };
+      }
+      const fileData = buildGradioFileData(
+        ltxHost,
+        uploadedPath,
+        mime,
+        opts.keyframeBuf.byteLength,
+        'human_actor'
+      );
+      const res = await callPublicGradioSpaceWithStatus(
+        ltxHost,
+        'image_to_video',
+        [
+          opts.prompt,
+          opts.negativePrompt,
+          fileData,
+          null,
+          safeH,
+          safeW,
+          'image-to-video',
+          4,
+          9,
+          safeSeed,
+          false,
+          1.0,
+          true,
+        ],
+        36000
+      );
+      const videoUrl = extractLtxVideoUrl(res.data);
+      if (videoUrl) return { videoUrl };
+      return { errorNote: res.errorHint || 'LTX-Video I2V returned no video' };
+    }
+
+    const res = await callPublicGradioSpaceWithStatus(
+      ltxHost,
+      'text_to_video',
+      [
+        opts.prompt,
+        opts.negativePrompt,
+        null,
+        null,
+        safeH,
+        safeW,
+        'text-to-video',
+        4,
+        9,
+        safeSeed,
+        false,
+        1.0,
+        true,
+      ],
+      32000
+    );
+    const videoUrl = extractLtxVideoUrl(res.data);
+    if (videoUrl) return { videoUrl };
+    return { errorNote: res.errorHint || 'LTX-Video T2V returned no video' };
+  };
+
+  router.post('/agents/cast-human-actors', async (req: Request, res: Response) => {
+    try {
+      const {
+        projectTitle = 'Untitled Film',
+        storySummary = '',
+        tone = 'cinematic documentary',
+        language = 'en',
+        castingStyleHint = '',
+        seedHint,
+      }: {
+        projectTitle?: string;
+        storySummary?: string;
+        tone?: string;
+        language?: string;
+        castingStyleHint?: string;
+        seedHint?: number;
+      } = req.body ?? {};
+
+      const langKey = resolveLanguage(language);
+      const langMeta = LANGUAGE_META[langKey];
+      const masterSeed =
+        typeof seedHint === 'number' && Number.isFinite(seedHint) && seedHint > 0
+          ? Math.floor(seedHint % 999999)
+          : Math.floor(100000 + crypto.randomInt(899999));
+
+      const castPrompt = `You are a veteran film casting director casting photorealistic real human actors for an AI-generated live-action video.
+Project title: ${String(projectTitle).slice(0, 140)}
+Story summary: ${String(storySummary).slice(0, 1000)}
+Tone: ${String(tone).slice(0, 80)}
+Target audience language/culture: ${langMeta.name}
+Optional casting note: ${String(castingStyleHint).slice(0, 220) || 'Natural, authentic, relatable real-world actors.'}
+
+Cast 2 or 3 realistic, believable human actors who fit the story authentically (match cultural context naturally — e.g. South Asian actors for Malayalam/Indian stories, European actors for German stories, diverse natural actors for global English stories). Describe real skin textures, natural hair, realistic everyday/cinematic wardrobe, and distinct visual silhouettes. Never describe cartoons, anime, or 3D CGI.
+Return strict JSON.`;
+
+      const directorRes = await callNemotron3JsonDirector({
+        systemInstruction:
+          'You are a Hollywood casting director creating a locked live-action cast sheet so every AI-generated scene keeps realistic human actors consistent. Output valid JSON only.',
+        userPrompt: castPrompt,
+        geminiFallbackSchema: {
+          type: Type.OBJECT,
+          properties: {
+            castingStyle: { type: Type.STRING },
+            continuityRules: { type: Type.ARRAY, items: { type: Type.STRING } },
+            actors: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  name: { type: Type.STRING },
+                  role: { type: Type.STRING },
+                  ageRange: { type: Type.STRING },
+                  ethnicityAndLook: { type: Type.STRING },
+                  hairAndStyle: { type: Type.STRING },
+                  wardrobe: { type: Type.STRING },
+                  expressionStyle: { type: Type.STRING },
+                  voiceHint: { type: Type.STRING },
+                },
+                required: [
+                  'name',
+                  'role',
+                  'ageRange',
+                  'ethnicityAndLook',
+                  'hairAndStyle',
+                  'wardrobe',
+                  'expressionStyle',
+                ],
+              },
+            },
+          },
+          required: ['castingStyle', 'continuityRules', 'actors'],
+        },
+      });
+
+      const parsed = directorRes.data as {
+        castingStyle?: string;
+        continuityRules?: string[];
+        actors?: Array<{
+          name?: string;
+          role?: string;
+          ageRange?: string;
+          ethnicityAndLook?: string;
+          hairAndStyle?: string;
+          wardrobe?: string;
+          expressionStyle?: string;
+          voiceHint?: string;
+        }>;
+      };
+
+      const rawActors = Array.isArray(parsed.actors) && parsed.actors.length > 0
+        ? parsed.actors.slice(0, 3)
+        : [
+            {
+              name: langKey === 'ml' ? 'Ananya Nair' : langKey === 'de' ? 'Lukas Weber' : 'Maya Lin',
+              role: 'Lead Host / Protagonist',
+              ageRange: 'early 30s',
+              ethnicityAndLook:
+                langKey === 'ml'
+                  ? 'South Indian woman with natural warm brown skin, expressive dark eyes, subtle natural smile lines'
+                  : langKey === 'de'
+                    ? 'European man with natural fair skin, light stubble, warm approachable eyes'
+                    : 'confident woman in her early 30s with natural skin texture and expressive eyes',
+              hairAndStyle: 'natural dark hair neatly styled',
+              wardrobe: 'tailored dark navy blazer over crisp off-white cotton shirt',
+              expressionStyle: 'calm, sincere, engaging eye contact',
+              voiceHint: 'Warm, grounded storyteller',
+            },
+            {
+              name: langKey === 'ml' ? 'Arjun Menon' : langKey === 'de' ? 'Hannah Becker' : 'David Rivera',
+              role: 'Co-Star / Specialist',
+              ageRange: 'mid 30s',
+              ethnicityAndLook:
+                langKey === 'ml'
+                  ? 'South Indian man with natural wheatish-brown skin, short neat beard, thoughtful gaze'
+                  : langKey === 'de'
+                    ? 'European woman with light brown hair, natural makeup, confident posture'
+                    : 'approachable man in his mid 30s with realistic features and relaxed posture',
+              hairAndStyle: 'short textured dark hair',
+              wardrobe: 'olive linen overshirt over charcoal tee',
+              expressionStyle: 'attentive, authentic, conversational',
+              voiceHint: 'Clear, calm expert tone',
+            },
+          ];
+
+      const actors = rawActors.map((a, idx) => ({
+        id: `actor-${idx + 1}`,
+        name: String(a.name || `Actor ${idx + 1}`).slice(0, 56),
+        role: String(a.role || (idx === 0 ? 'Lead Actor' : 'Supporting Actor')).slice(0, 64),
+        ageRange: String(a.ageRange || 'early 30s').slice(0, 32),
+        ethnicityAndLook: String(a.ethnicityAndLook || 'realistic natural human features, visible natural skin texture').slice(0, 220),
+        hairAndStyle: String(a.hairAndStyle || 'natural neatly styled hair').slice(0, 120),
+        wardrobe: String(a.wardrobe || 'smart casual cinematic wardrobe').slice(0, 180),
+        expressionStyle: String(a.expressionStyle || 'natural authentic human emotion').slice(0, 120),
+        voiceHint: String(a.voiceHint || 'Natural documentary voice').slice(0, 100),
+        seed: (masterSeed + idx * 1777) % 999999,
+      }));
+
+      res.json({
+        castBible: {
+          projectTitle: String(projectTitle).slice(0, 140),
+          castingStyle: String(parsed.castingStyle || '35mm Cinema Live-Action Realism').slice(0, 80),
+          seed: masterSeed,
+          actors,
+          continuityRules:
+            Array.isArray(parsed.continuityRules) && parsed.continuityRules.length > 0
+              ? parsed.continuityRules.slice(0, 5).map((r) => String(r).slice(0, 140))
+              : [
+                  'Photorealistic live-action 35mm cinema film look with natural skin pores and authentic lighting',
+                  'Keep each actor face, age, hair, and wardrobe locked across every scene',
+                  'No cartoon, anime, CGI doll, or plastic-looking skin',
+                ],
+          directorModelLabel: directorRes.modelLabel,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  router.post('/agents/generate-human-actor-scene', async (req: Request, res: Response) => {
+    try {
+      const {
+        sceneTitle = 'Actor Scene',
+        exactVisualSubject = '',
+        shotPrompt = '',
+        narration = '',
+        colorGrade = 'cinematic-teal',
+        aspectRatio = '9:16',
+        sceneIndex = 0,
+        castBible,
+        skipRemoteVideo = false,
+      }: {
+        sceneTitle?: string;
+        exactVisualSubject?: string;
+        shotPrompt?: string;
+        narration?: string;
+        colorGrade?: string;
+        aspectRatio?: string;
+        sceneIndex?: number;
+        castBible?: {
+          castingStyle?: string;
+          seed?: number;
+          actors?: Array<{
+            id?: string;
+            name?: string;
+            role?: string;
+            ageRange?: string;
+            ethnicityAndLook?: string;
+            hairAndStyle?: string;
+            wardrobe?: string;
+            expressionStyle?: string;
+            seed?: number;
+          }>;
+        };
+        skipRemoteVideo?: boolean;
+      } = req.body ?? {};
+
+      const fluxDimsMap: Record<string, { w: number; h: number }> = {
+        '16:9': { w: 832, h: 480 },
+        '9:16': { w: 480, h: 832 },
+        '1:1': { w: 640, h: 640 },
+        '4:5': { w: 576, h: 720 },
+      };
+      const ltxDimsMap: Record<string, { w: number; h: number }> = {
+        '16:9': { w: 704, h: 448 },
+        '9:16': { w: 448, h: 704 },
+        '1:1': { w: 576, h: 576 },
+        '4:5': { w: 512, h: 640 },
+      };
+      const fluxDims = fluxDimsMap[aspectRatio] || fluxDimsMap['9:16'];
+      const ltxDims = ltxDimsMap[aspectRatio] || ltxDimsMap['9:16'];
+
+      const cast = Array.isArray(castBible?.actors) ? castBible!.actors.slice(0, 3) : [];
+      const leadActor = cast[sceneIndex % Math.max(1, cast.length)] || {
+        name: 'Lead Actor',
+        role: 'Protagonist',
+        ageRange: 'early 30s',
+        ethnicityAndLook: 'realistic natural human with authentic skin texture and expressive eyes',
+        hairAndStyle: 'natural neatly styled dark hair',
+        wardrobe: 'tailored cinematic smart-casual attire',
+        expressionStyle: 'sincere, composed, engaging',
+        seed: 424242,
+      };
+      const coActor = cast.length > 1 ? cast[(sceneIndex + 1) % cast.length] : null;
+      const lockedSeed =
+        typeof leadActor.seed === 'number' && Number.isFinite(leadActor.seed) && leadActor.seed > 0
+          ? Math.floor(leadActor.seed % 999999)
+          : typeof castBible?.seed === 'number' && Number.isFinite(castBible.seed) && castBible.seed > 0
+            ? Math.floor(castBible.seed % 999999)
+            : 424242 + sceneIndex * 101;
+
+      const gradeMoodMap: Record<string, string> = {
+        'cinematic-teal': 'subtle teal shadows and warm skin highlights, anamorphic 35mm cinema grade',
+        'warm-documentary': 'warm golden natural sunlight, documentary handheld realism',
+        'editorial-clean': 'crisp natural daylight, clean balanced color grading, editorial cinema',
+        'natural-emerald': 'rich natural greens, soft diffused daylight, organic film look',
+        'nocturne-gold': 'moody twilight bokeh, warm practical tungsten lamps, cinema film grain',
+      };
+      const gradeMood = gradeMoodMap[colorGrade] || gradeMoodMap['cinematic-teal'];
+
+      const dirRes = await callNemotron3JsonDirector({
+        systemInstruction:
+          'You are a live-action film director shooting photorealistic human actors for FLUX.1 + LTX-Video AI. Keep actors looking 100% like real filmed humans (natural skin pores, realistic lighting, ARRI Alexa 35mm lens). Output valid JSON only.',
+        userPrompt: `Direct this live-action AI video scene featuring real-looking human actors matching the narration.
+Scene #${sceneIndex + 1}: ${String(sceneTitle).slice(0, 120)}
+Visual subject: ${String(exactVisualSubject || sceneTitle).slice(0, 200)}
+Shot idea: ${String(shotPrompt).slice(0, 260)}
+Narration: ${String(narration).slice(0, 500)}
+Lighting / color grade: ${gradeMood}
+Lead actor locked sheet: ${leadActor.name} (${leadActor.ageRange}), ${leadActor.ethnicityAndLook}, hair: ${leadActor.hairAndStyle}, wardrobe: ${leadActor.wardrobe}, expression: ${leadActor.expressionStyle}.
+${coActor ? `Optional co-actor locked sheet: ${coActor.name} (${coActor.ageRange}), ${coActor.ethnicityAndLook}, hair: ${coActor.hairAndStyle}, wardrobe: ${coActor.wardrobe}.` : ''}
+
+Return strict JSON:
+- includeCoActor: boolean (true only if dialogue or two people naturally fit this shot)
+- framing: "close-up" | "medium-shot" | "two-shot" | "wide-establishing" | "over-shoulder"
+- cameraMovement: short film direction (e.g., "Slow 35mm dolly-in")
+- cinemaPrompt: 45-70 word photorealistic film-still prompt explicitly including the exact actor description(s), setting matching the narration, natural candid pose, skin texture, shallow depth of field, ARRI Alexa 35mm lens, NO cartoon/3D/CGI/text/watermark
+- secondaryAnglePrompt: 35-55 word complementary reverse/reaction shot prompt with same actor(s) & setting
+- motionPrompt: 25-40 word natural human motion prompt for LTX-Video (realistic breathing, blinking, subtle speaking lip/jaw movement, head turns, natural hand gestures, smooth cinema camera movement)
+- directorNote: 1 concise sentence explaining the shot choice.`,
+        geminiFallbackSchema: {
+          type: Type.OBJECT,
+          properties: {
+            includeCoActor: { type: Type.BOOLEAN },
+            framing: {
+              type: Type.STRING,
+              enum: ['close-up', 'medium-shot', 'two-shot', 'wide-establishing', 'over-shoulder'],
+            },
+            cameraMovement: { type: Type.STRING },
+            cinemaPrompt: { type: Type.STRING },
+            secondaryAnglePrompt: { type: Type.STRING },
+            motionPrompt: { type: Type.STRING },
+            directorNote: { type: Type.STRING },
+          },
+          required: ['includeCoActor', 'framing', 'cameraMovement', 'cinemaPrompt', 'motionPrompt', 'directorNote'],
+        },
+      });
+
+      const dir = dirRes.data as {
+        includeCoActor?: boolean;
+        framing?: 'close-up' | 'medium-shot' | 'two-shot' | 'wide-establishing' | 'over-shoulder';
+        cameraMovement?: string;
+        cinemaPrompt?: string;
+        secondaryAnglePrompt?: string;
+        motionPrompt?: string;
+        directorNote?: string;
+      };
+
+      const useTwoActors = Boolean(dir.includeCoActor && coActor);
+      const framingSet = new Set(['close-up', 'medium-shot', 'two-shot', 'wide-establishing', 'over-shoulder']);
+      const framing = (
+        useTwoActors
+          ? 'two-shot'
+          : framingSet.has(String(dir.framing || ''))
+            ? String(dir.framing)
+            : 'medium-shot'
+      ) as 'close-up' | 'medium-shot' | 'two-shot' | 'wide-establishing' | 'over-shoulder';
+
+      const cinemaPrompt = String(
+        dir.cinemaPrompt ||
+          `Candid photorealistic 35mm cinema still of ${leadActor.name}, ${leadActor.ageRange}, ${leadActor.ethnicityAndLook}, wearing ${leadActor.wardrobe}, inside ${exactVisualSubject || sceneTitle}, ${gradeMood}, natural skin texture, shallow depth of field, shot on ARRI Alexa, no text, no watermark`
+      ).slice(0, 560);
+
+      const motionPrompt = String(
+        dir.motionPrompt ||
+          `Live-action 35mm film shot, the realistic human actor breathes naturally, blinks, makes subtle expressive head and hand gestures as if speaking, soft cinema camera push-in, natural lighting, authentic real-world movement`
+      ).slice(0, 360);
+
+      const negativePrompt =
+        'worst quality, blurry, jittery, distorted face, extra fingers, deformed hands, cartoon, anime, 3d render, cgi, wax skin, plastic face, watermark, text, logo, subtitles';
+
+      const actorNames = useTwoActors && coActor
+        ? [String(leadActor.name || 'Actor 1'), String(coActor.name || 'Actor 2')]
+        : [String(leadActor.name || 'Lead Actor')];
+
+      // Step 2: Generate photorealistic live-action keyframe via Free FLUX.1-schnell
+      const primaryImg = await generateSeededFluxImage(
+        cinemaPrompt,
+        fluxDims.w,
+        fluxDims.h,
+        lockedSeed
+      );
+
+      let keyframeUrl: string | undefined;
+      let secondaryKeyframeUrl: string | undefined;
+      let videoUrl: string | undefined;
+      let renderMode: 'ltx-i2v-video' | 'ltx-t2v-video' | 'wan22-i2v-video' | 'flux-cinema-2shot' =
+        'flux-cinema-2shot';
+      let engineLabel = 'FLUX.1-schnell Photorealistic Actors';
+      let isRealAiVideo = false;
+      let videoStatusNote = '';
+
+      if (primaryImg) {
+        keyframeUrl = `/api/media/proxy?url=${encodeURIComponent(primaryImg.url)}`;
+      }
+
+      // Step 3: Animate the photorealistic actor into real AI H.264 video (LTX-Video Distilled free, or Wan 2.2 with HF_TOKEN)
+      if (!skipRemoteVideo) {
+        if (process.env.HF_TOKEN?.trim() && primaryImg) {
+          const wanRes = await generateFreeCharacterAiVideo({
+            startBuffer: primaryImg.buffer,
+            startMime: primaryImg.mimeType,
+            motionPrompt,
+            genDims: fluxDims,
+            lockedSeed,
+            preferFlf: false,
+          });
+          if (wanRes.videoUrl) {
+            videoUrl = wanRes.videoUrl;
+            renderMode = 'wan22-i2v-video';
+            engineLabel = `FLUX.1-schnell + ${wanRes.spaceLabel || 'Wan 2.2 AI Video'}`;
+            isRealAiVideo = true;
+            videoStatusNote = `Photorealistic live-action human actor video generated by ${wanRes.spaceLabel || 'Wan 2.2'} (${actorNames.join(' & ')}).`;
+          }
+        }
+
+        if (!videoUrl && primaryImg) {
+          const ltxI2v = await runFreeLtxHumanVideo({
+            mode: 'i2v',
+            prompt: motionPrompt,
+            negativePrompt,
+            keyframeBuf: primaryImg.buffer,
+            keyframeMime: primaryImg.mimeType,
+            width: ltxDims.w,
+            height: ltxDims.h,
+            seed: lockedSeed,
+          });
+          if (ltxI2v.videoUrl) {
+            videoUrl = ltxI2v.videoUrl;
+            renderMode = 'ltx-i2v-video';
+            engineLabel = 'FLUX.1-schnell + LTX-Video AI (Free)';
+            isRealAiVideo = true;
+            videoStatusNote = `Real 30fps AI human actor video generated from FLUX keyframe via Lightricks LTX-Video Distilled (${actorNames.join(' & ')}).`;
+          } else {
+            videoStatusNote = ltxI2v.errorNote || '';
+          }
+        }
+
+        if (!videoUrl) {
+          const ltxT2v = await runFreeLtxHumanVideo({
+            mode: 't2v',
+            prompt: `${cinemaPrompt}. ${motionPrompt}`.slice(0, 480),
+            negativePrompt,
+            width: ltxDims.w,
+            height: ltxDims.h,
+            seed: lockedSeed,
+          });
+          if (ltxT2v.videoUrl) {
+            videoUrl = ltxT2v.videoUrl;
+            renderMode = 'ltx-t2v-video';
+            engineLabel = 'LTX-Video Distilled AI (Free)';
+            isRealAiVideo = true;
+            videoStatusNote = `Real 30fps AI human actor video generated directly via Lightricks LTX-Video Distilled (${actorNames.join(' & ')}).`;
+          } else if (!videoStatusNote) {
+            videoStatusNote = ltxT2v.errorNote || 'Free LTX-Video queue temporarily busy';
+          }
+        }
+      }
+
+      // Step 4: If video queue was transiently busy, add a second photorealistic FLUX reaction/angle shot
+      if (!videoUrl) {
+        const secondaryPrompt = String(
+          dir.secondaryAnglePrompt ||
+            `Reverse medium close-up 35mm cinema still of ${leadActor.name}, ${leadActor.ethnicityAndLook}, ${leadActor.wardrobe}, in ${exactVisualSubject || sceneTitle}, ${gradeMood}, authentic human expression, shallow depth of field, no text`
+        ).slice(0, 520);
+        const secondaryImg = await generateSeededFluxImage(
+          secondaryPrompt,
+          fluxDims.w,
+          fluxDims.h,
+          (lockedSeed + 97) % 999999
+        );
+        if (secondaryImg) {
+          secondaryKeyframeUrl = `/api/media/proxy?url=${encodeURIComponent(secondaryImg.url)}`;
+          engineLabel = 'FLUX.1-schnell Photorealistic 2-Shot (Free)';
+        }
+        const fallbackLabel = secondaryKeyframeUrl
+          ? 'photorealistic FLUX 2-shot actors'
+          : 'photorealistic FLUX actor keyframe';
+        videoStatusNote = videoStatusNote
+          ? `Using ${fallbackLabel} (${videoStatusNote}). Click Re-Shoot Actor to retry AI video.`
+          : `Using ${fallbackLabel}.`;
+      }
+
+      if (!keyframeUrl && !videoUrl) {
+        res.status(502).json({
+          error: 'Free AI image and video queues are temporarily busy. Please retry this scene in a few seconds.',
+        });
+        return;
+      }
+
+      res.json({
+        humanActorMedia: {
+          renderMode,
+          videoUrl,
+          keyframeUrl,
+          secondaryKeyframeUrl,
+          actorNames,
+          framing,
+          cameraMovement: String(dir.cameraMovement || 'Slow 35mm dolly-in').slice(0, 80),
+          cinemaPrompt,
+          motionPrompt,
+          seed: lockedSeed,
+          engineLabel,
+          directorNote: String(dir.directorNote || `Photorealistic live-action shot of ${actorNames.join(' & ')}.`).slice(0, 220),
+          directorModelLabel: dirRes.modelLabel,
+          isRealAiVideo,
+          videoStatusNote,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
   // Stage 4B: Voice Generation Agent (Free Gemini 3.8 TTS via v1beta with automatic fallback)
   router.post('/agents/generate-voice', async (req: Request, res: Response) => {
     try {
@@ -2265,12 +4606,13 @@ Return strict JSON with:
           hasAudio?: boolean;
           mediaKind?: string;
           hasAnimatedMedia?: boolean;
+          hasCharacterMedia?: boolean;
           cameraMotion?: string;
           overlayStyle?: string;
         }>;
         language?: string;
         aspectRatio?: string;
-        videoStyle?: 'realistic' | 'animated';
+        videoStyle?: 'realistic' | 'animated' | 'character';
       } = req.body ?? {};
 
       if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -2282,6 +4624,7 @@ Return strict JSON with:
       const langMeta = LANGUAGE_META[langKey];
       const safeAspect = ['16:9', '9:16', '1:1', '4:5'].includes(aspectRatio) ? aspectRatio : '16:9';
       const isAnimatedMode = videoStyle === 'animated';
+      const isCharacterMode = videoStyle === 'character';
 
       const totalWords = scenes.reduce(
         (sum, s) => sum + (s.narration?.trim().split(/\s+/).filter(Boolean).length || 0),
@@ -2295,20 +4638,24 @@ Return strict JSON with:
       const averageWpm =
         totalDurationSec > 0 ? Math.round((totalWords / totalDurationSec) * 60) : langMeta.wpmTarget;
       const audioReadyCount = scenes.filter((s) => s.hasAudio).length;
-      const readyVisualCount = isAnimatedMode
-        ? scenes.filter((s) => Boolean(s.hasAnimatedMedia)).length
-        : scenes.filter((s) => s.mediaKind === 'video' || s.mediaKind === 'animated-image').length;
+      const readyVisualCount = isCharacterMode
+        ? scenes.filter((s) => Boolean(s.hasCharacterMedia)).length
+        : isAnimatedMode
+          ? scenes.filter((s) => Boolean(s.hasAnimatedMedia)).length
+          : scenes.filter((s) => s.mediaKind === 'video' || s.mediaKind === 'animated-image').length;
 
-      const visualModeLabel = isAnimatedMode
-        ? 'Realistic 3D Animated Scenes (Wan 2.2 / 3D CGI / PBR)'
-        : 'Real HD Footage / Photography';
+      const visualModeLabel = isCharacterMode
+        ? 'Character-Consistent Scenes (Nemotron 3 Director + Kontext/PuLID + Wan)'
+        : isAnimatedMode
+          ? 'Realistic 3D Animated Scenes (Wan 2.2 / 3D CGI / PBR)'
+          : 'Real HD Footage / Photography';
 
       const response = await generateWithFreeTextModel((model, isFallback) => ({
         model,
-        contents: `Perform a structured film Quality Review for this AI-directed full-screen ${isAnimatedMode ? 'realistic 3D animated' : 'realistic cinema'} video.
+        contents: `Perform a structured film Quality Review for this AI-directed full-screen ${isCharacterMode ? 'realistic character-consistent' : isAnimatedMode ? 'realistic 3D animated' : 'realistic cinema'} video.
 
 Project: ${projectTitle || 'Untitled Video'}
-Output Mode: ${isAnimatedMode ? 'Realistic 3D Animated Video (Wan 2.2 / FLUX 3D CGI / Three.js 3D PBR)' : 'Realistic HD Cinema'}
+Output Mode: ${visualModeLabel}
 Output Language: ${langMeta.name} (natural target cadence ~${langMeta.wpmTarget} WPM)
 Video Aspect Ratio: ${safeAspect}
 Total Scenes: ${scenes.length}

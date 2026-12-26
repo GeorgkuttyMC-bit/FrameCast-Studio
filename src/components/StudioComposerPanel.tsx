@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Film, FileText, Globe, Layers, Play, Upload, Volume2 } from 'lucide-react';
+import { Clapperboard, Film, FileText, Globe, Layers, Lock, Play, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import {
   COLOR_GRADE_OPTIONS,
   OVERLAY_STYLE_OPTIONS,
@@ -7,8 +7,11 @@ import {
   VOICE_OPTIONS,
 } from '../data/presets';
 import {
+  AttachedCharacterRef,
+  CharacterBible,
   CinemaColorGrade,
   CinemaOverlayStyle,
+  HumanActorCastBible,
   VIDEO_ASPECT_OPTIONS,
   VIDEO_LANGUAGE_OPTIONS,
   VideoAspectRatio,
@@ -48,6 +51,19 @@ interface StudioComposerPanelProps {
   onSceneCountChange: (count: number) => void;
   tone: string;
   onToneChange: (tone: string) => void;
+  characterNameHint: string;
+  onCharacterNameHintChange: (name: string) => void;
+  characterDescriptionHint: string;
+  onCharacterDescriptionHintChange: (desc: string) => void;
+  attachedCharacters: AttachedCharacterRef[];
+  onAttachedCharactersChange: (chars: AttachedCharacterRef[]) => void;
+  directAnimateMode: boolean;
+  onDirectAnimateModeChange: (val: boolean) => void;
+  characterBible: CharacterBible | null;
+  humanActorCastBible: HumanActorCastBible | null;
+  castingStyleHint: string;
+  onCastingStyleHintChange: (hint: string) => void;
+  nemotronDirectorLabel: string;
   isPipelineRunning: boolean;
   onRunPipeline: () => void;
 }
@@ -81,11 +97,26 @@ export function StudioComposerPanel({
   onSceneCountChange,
   tone,
   onToneChange,
+  characterNameHint,
+  onCharacterNameHintChange,
+  characterDescriptionHint,
+  onCharacterDescriptionHintChange,
+  attachedCharacters,
+  onAttachedCharactersChange,
+  directAnimateMode,
+  onDirectAnimateModeChange,
+  characterBible,
+  humanActorCastBible,
+  castingStyleHint,
+  onCastingStyleHintChange,
+  nemotronDirectorLabel,
   isPipelineRunning,
   onRunPipeline,
 }: StudioComposerPanelProps) {
   const docInputRef = useRef<HTMLInputElement>(null);
+  const charRefInputRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [charUploadError, setCharUploadError] = useState<string | null>(null);
 
   const handleDocUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -126,12 +157,12 @@ export function StudioComposerPanel({
         </div>
 
         {/* Output Video Style Selector */}
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between">
             <label className="text-xs font-medium text-slate-700">Output Video Style</label>
             <span className="text-[11px] text-slate-500">100% Free-Tier AI</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
               onClick={() => onVideoStyleChange('realistic')}
@@ -149,7 +180,7 @@ export function StudioComposerPanel({
               <div className="min-w-0">
                 <div className="text-xs font-semibold">Realistic HD Cinema</div>
                 <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  3-shot AI-curated HD videos & photography
+                  3-shot AI-curated real-world HD videos & photography
                 </div>
               </div>
             </button>
@@ -171,11 +202,299 @@ export function StudioComposerPanel({
               <div className="min-w-0">
                 <div className="text-xs font-semibold">Realistic 3D Animated Video</div>
                 <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
-                  Free Wan 2.2 / FLUX 3D CGI & Three.js PBR
+                  Free Wan 2.2 / FLUX 3D CGI & real-time Three.js PBR
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onVideoStyleChange('character')}
+              className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-left transition-colors ${
+                videoStyle === 'character'
+                  ? 'border-blue-600 bg-blue-50/70 text-blue-900 ring-1 ring-blue-600/20'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <UserCheck
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  videoStyle === 'character' ? 'text-blue-600' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">
+                  Realistic Characters · Character Consistency
+                </div>
+                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                  NVIDIA Nemotron 3 director · FLUX Kontext / PuLID Face Lock · Wan 2.2 Video
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onVideoStyleChange('human-actors')}
+              className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-left transition-colors ${
+                videoStyle === 'human-actors'
+                  ? 'border-blue-600 bg-blue-50/70 text-blue-900 ring-1 ring-blue-600/20'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+              }`}
+            >
+              <Clapperboard
+                className={`w-4 h-4 mt-0.5 shrink-0 ${
+                  videoStyle === 'human-actors' ? 'text-blue-600' : 'text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold">
+                  Realistic Human AI Video · AI Actors
+                </div>
+                <div className="text-[11px] text-slate-500 leading-snug mt-0.5">
+                  Free FLUX.1-schnell photorealistic actors + LTX-Video 30fps live-action AI video
                 </div>
               </div>
             </button>
           </div>
+
+          {videoStyle === 'human-actors' && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                  <Clapperboard className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>AI Live-Action Cast & Video (100% Free)</span>
+                </div>
+                <span className="text-[10px] font-mono text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded truncate max-w-[180px]">
+                  FLUX.1 + LTX-Video
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-snug">
+                Automatically casts believable, real-looking human actors matching your story, language, and setting—then generates photorealistic 35mm actor frames and real 30fps AI-animated video clips with zero stock footage.
+              </p>
+              <input
+                type="text"
+                value={castingStyleHint}
+                onChange={(e) => onCastingStyleHintChange(e.target.value)}
+                placeholder="Optional casting note (e.g. young Indian doctors, warm documentary look)"
+                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
+              />
+              {humanActorCastBible && humanActorCastBible.actors.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[10px] font-mono text-slate-500">
+                    Locked Cast · {humanActorCastBible.castingStyle}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {humanActorCastBible.actors.map((actor) => (
+                      <div
+                        key={actor.id}
+                        className="bg-white border border-slate-200 rounded-md px-2.5 py-1.5"
+                      >
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {actor.name} · {actor.ageRange}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">{actor.role}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {videoStyle === 'character' && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                  <Lock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>3D Animated Characters (Exact Attached Face)</span>
+                </div>
+                <span className="text-[10px] font-mono text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded truncate max-w-[180px]">
+                  {nemotronDirectorLabel}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-snug">
+                Attach 1–4 character portraits. Free Gemini Vision reads your exact face, skin tone, hair & outfit, builds full articulated 3D characters, and animates them walking, speaking, waving, pointing, and conversing inside matching 3D story worlds.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={attachedCharacters.length >= 4}
+                  onClick={() => charRefInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-blue-300 hover:border-blue-500 disabled:opacity-50 text-blue-800 rounded-md transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    {attachedCharacters.length === 0
+                      ? 'Attach Character Portrait(s)'
+                      : attachedCharacters.length >= 4
+                        ? 'Max 4 Characters Attached'
+                        : `Add Character (${attachedCharacters.length}/4)`}
+                  </span>
+                </button>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={directAnimateMode}
+                    onChange={(e) => onDirectAnimateModeChange(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Animate exact attached portraits directly</span>
+                </label>
+                <input
+                  ref={charRefInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = '';
+                    if (files.length === 0) return;
+                    const remaining = Math.max(0, 4 - attachedCharacters.length);
+                    if (remaining === 0) return;
+                    const chosen = files.slice(0, remaining);
+                    const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp']);
+                    let hadError = '';
+                    const validFiles = chosen.filter((f) => {
+                      if (!allowedMime.has(f.type)) {
+                        hadError = 'Only JPEG, PNG, or WebP images are supported.';
+                        return false;
+                      }
+                      if (f.size > 4 * 1024 * 1024) {
+                        hadError = 'Each character portrait must be under 4 MB.';
+                        return false;
+                      }
+                      return true;
+                    });
+                    setCharUploadError(hadError || null);
+                    if (validFiles.length === 0) return;
+
+                    Promise.all(
+                      validFiles.map(
+                        (file, idx) =>
+                          new Promise<AttachedCharacterRef | null>((resolve) => {
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result !== 'string') {
+                                resolve(null);
+                                return;
+                              }
+                              const num = attachedCharacters.length + idx + 1;
+                              const baseName = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+                              resolve({
+                                id: `char-${Date.now()}-${idx}`,
+                                name: (baseName && baseName.length <= 24 ? baseName : `Character ${num}`),
+                                role: num === 1 ? 'Lead' : 'Cast',
+                                imageDataUrl: reader.result,
+                              });
+                            };
+                            reader.onerror = () => resolve(null);
+                            reader.readAsDataURL(file);
+                          })
+                      )
+                    ).then((loaded) => {
+                      const next = loaded.filter((x): x is AttachedCharacterRef => Boolean(x));
+                      if (next.length > 0) {
+                        onAttachedCharactersChange([...attachedCharacters, ...next].slice(0, 4));
+                      }
+                    });
+                  }}
+                />
+              </div>
+
+              {charUploadError && <p className="text-[11px] text-red-600">{charUploadError}</p>}
+
+              {attachedCharacters.length > 0 && (
+                <div className="space-y-2">
+                  {attachedCharacters.map((char, idx) => (
+                    <div
+                      key={char.id}
+                      className="flex items-center gap-2 bg-white border border-slate-200 rounded-md p-2"
+                    >
+                      <img
+                        src={char.imageDataUrl}
+                        alt={char.name}
+                        className="w-10 h-10 rounded object-cover border border-slate-200 shrink-0"
+                      />
+                      <div className="grid grid-cols-2 gap-1.5 flex-1 min-w-0">
+                        <input
+                          type="text"
+                          value={char.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            onAttachedCharactersChange(
+                              attachedCharacters.map((c, i) => (i === idx ? { ...c, name: val } : c))
+                            );
+                          }}
+                          placeholder="Name"
+                          className="px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded text-slate-900 focus:outline-none focus:border-blue-500"
+                        />
+                        <input
+                          type="text"
+                          value={char.role}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            onAttachedCharactersChange(
+                              attachedCharacters.map((c, i) => (i === idx ? { ...c, role: val } : c))
+                            );
+                          }}
+                          placeholder="Role (Lead / Co-star)"
+                          className="px-2 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded text-slate-900 focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAttachedCharactersChange(attachedCharacters.filter((c) => c.id !== char.id))
+                        }
+                        className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
+                        title="Remove character"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={characterNameHint}
+                  onChange={(e) => onCharacterNameHintChange(e.target.value)}
+                  placeholder="Lead name hint (optional)"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+                <input
+                  type="text"
+                  value={characterDescriptionHint}
+                  onChange={(e) => onCharacterDescriptionHintChange(e.target.value)}
+                  placeholder="Mood / outfit note (optional)"
+                  className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              {characterBible && attachedCharacters.length === 0 && (
+                <div className="flex items-center gap-2.5 bg-white border border-slate-200 rounded-md p-2">
+                  {characterBible.masterPortraitUrl && (
+                    <img
+                      src={characterBible.masterPortraitUrl}
+                      alt={characterBible.name}
+                      className="w-10 h-10 rounded object-cover border border-slate-200 shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900 truncate">
+                      {characterBible.name} · {characterBible.role}
+                    </div>
+                    <div className="text-[10px] text-slate-500 font-mono truncate">
+                      Seed #{characterBible.seed} · {characterBible.portraitProvider || 'Locked'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Aspect Ratio Selector */}
@@ -488,12 +807,20 @@ export function StudioComposerPanel({
           <Play className="w-4 h-4 fill-current" />
           <span>
             {isPipelineRunning
-              ? videoStyle === 'animated'
-                ? 'Running 7-Stage AI Animation Agents…'
-                : 'Running 7-Stage Cinema Agents…'
-              : videoStyle === 'animated'
-                ? 'Generate AI Animated Video'
-                : 'Generate Realistic AI Video'}
+              ? videoStyle === 'human-actors'
+                ? 'Casting & Generating Realistic Human AI Video…'
+                : videoStyle === 'character'
+                  ? 'Directing Consistent Character Video…'
+                  : videoStyle === 'animated'
+                    ? 'Running 7-Stage AI Animation Agents…'
+                    : 'Running 7-Stage Cinema Agents…'
+              : videoStyle === 'human-actors'
+                ? 'Generate Realistic Human AI Video'
+                : videoStyle === 'character'
+                  ? 'Generate Consistent Character Video'
+                  : videoStyle === 'animated'
+                    ? 'Generate AI Animated Video'
+                    : 'Generate Realistic AI Video'}
           </span>
         </button>
       </section>

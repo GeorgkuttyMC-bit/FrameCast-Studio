@@ -1,10 +1,12 @@
-import { Eye, Film, Layers, Loader2, RefreshCw, Volume2 } from 'lucide-react';
+import { Clapperboard, Eye, Film, Layers, Loader2, RefreshCw, UserCheck, Volume2 } from 'lucide-react';
 import { COLOR_GRADE_OPTIONS, OVERLAY_STYLE_OPTIONS } from '../data/presets';
 import {
   CameraMotionType,
   CinemaColorGrade,
   CinemaOverlayStyle,
   isAnimatedSceneReady,
+  isCharacterSceneReady,
+  isHumanActorSceneReady,
   StoryboardScene,
   VideoOutputStyle,
 } from '../types/studio';
@@ -14,10 +16,14 @@ interface StoryboardEditorProps {
   videoStyle: VideoOutputStyle;
   bRollLoadingSceneId: string | null;
   animLoadingSceneId: string | null;
+  charLoadingSceneId: string | null;
+  humanActorLoadingSceneId: string | null;
   onUpdateScene: (sceneId: string, patch: Partial<StoryboardScene>) => void;
   onRegenerateSceneVoice: (sceneId: string) => void;
   onRegenerateSceneBRoll: (sceneId: string) => void;
   onRegenerateSceneAnimation: (sceneId: string) => void;
+  onRegenerateCharacterScene: (sceneId: string) => void;
+  onRegenerateHumanActorScene: (sceneId: string) => void;
   onPreviewSceneInStudio: (index: number) => void;
   onGoToStudio: () => void;
 }
@@ -35,10 +41,14 @@ export function StoryboardEditor({
   videoStyle,
   bRollLoadingSceneId,
   animLoadingSceneId,
+  charLoadingSceneId,
+  humanActorLoadingSceneId,
   onUpdateScene,
   onRegenerateSceneVoice,
   onRegenerateSceneBRoll,
   onRegenerateSceneAnimation,
+  onRegenerateCharacterScene,
+  onRegenerateHumanActorScene,
   onPreviewSceneInStudio,
   onGoToStudio,
 }: StoryboardEditorProps) {
@@ -85,10 +95,16 @@ export function StoryboardEditor({
           const duration = scene.actualAudioDurationSec || scene.estimatedDurationSec || 6;
           const bRoll = scene.visual.bRollMedia;
           const anim = scene.visual.animatedMedia;
+          const charMedia = scene.visual.characterMedia;
+          const humanMedia = scene.visual.humanActorMedia;
           const isScouting = bRollLoadingSceneId === scene.id;
           const isAnimating = animLoadingSceneId === scene.id;
+          const isCharShooting = charLoadingSceneId === scene.id;
+          const isHumanShooting = humanActorLoadingSceneId === scene.id;
           const thumbUrl = bRoll?.posterUrl || bRoll?.imageUrl;
           const showAnimPreview = videoStyle === 'animated' && isAnimatedSceneReady(anim);
+          const showCharPreview = videoStyle === 'character' && isCharacterSceneReady(charMedia);
+          const showHumanPreview = videoStyle === 'human-actors' && isHumanActorSceneReady(humanMedia);
 
           return (
             <article
@@ -161,6 +177,50 @@ export function StoryboardEditor({
 
                   <button
                     type="button"
+                    onClick={() => onRegenerateCharacterScene(scene.id)}
+                    disabled={isCharShooting}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    {isCharShooting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <UserCheck className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isCharShooting
+                        ? 'Animating…'
+                        : charMedia
+                          ? charMedia.renderMode === 'threejs-3d-character'
+                            ? 'Re-Animate 3D'
+                            : charMedia.isRealAiVideo
+                              ? 'Re-Animate Cast'
+                              : 'Retry AI Video'
+                          : 'Animate Cast'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onRegenerateHumanActorScene(scene.id)}
+                    disabled={isHumanShooting}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    {isHumanShooting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Clapperboard className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isHumanShooting
+                        ? 'Filming AI…'
+                        : humanMedia
+                          ? 'Re-Shoot Actor'
+                          : 'Shoot AI Actor'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => onRegenerateSceneVoice(scene.id)}
                     disabled={scene.audioLoading}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 rounded-lg transition-colors"
@@ -180,7 +240,73 @@ export function StoryboardEditor({
                 {/* Left 3 cols: Footage Shot Thumbnails */}
                 <div className="lg:col-span-3 space-y-2">
                   <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-900 border border-slate-200">
-                    {showAnimPreview && anim ? (
+                    {showHumanPreview && humanMedia ? (
+                      humanMedia.videoUrl ? (
+                        <video
+                          src={humanMedia.videoUrl}
+                          poster={humanMedia.keyframeUrl}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={humanMedia.keyframeUrl}
+                          alt={`${scene.title} AI actor`}
+                          className="w-full h-full object-cover"
+                        />
+                      )
+                    ) : showCharPreview && charMedia ? (
+                      charMedia.videoUrl ? (
+                        <video
+                          src={charMedia.videoUrl}
+                          poster={charMedia.keyframeUrl}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="w-full h-full object-cover"
+                        />
+                      ) : charMedia.renderMode === 'threejs-3d-character' ? (
+                        <div
+                          className="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-1.5"
+                          style={{
+                            background: `radial-gradient(circle at 50% 35%, ${charMedia.three3dSpec?.accentHex || '#3b82f6'}55, ${charMedia.three3dSpec?.fogHex || '#0f172a'} 72%)`,
+                          }}
+                        >
+                          <div className="flex -space-x-2">
+                            {charMedia.keyframeUrl && (
+                              <img
+                                src={charMedia.keyframeUrl}
+                                alt={charMedia.characterName || '3D Character'}
+                                className="w-10 h-10 rounded-full object-cover border-2 border-white/80 shadow"
+                              />
+                            )}
+                            {charMedia.secondaryFaceUrl && (
+                              <img
+                                src={charMedia.secondaryFaceUrl}
+                                alt="Co-star"
+                                className="w-10 h-10 rounded-full object-cover border-2 border-white/80 shadow"
+                              />
+                            )}
+                          </div>
+                          <span className="text-[11px] font-semibold text-white capitalize">
+                            3D {(charMedia.storyAction || 'present-explain').replace(/-/g, ' ')}
+                          </span>
+                          <span className="text-[10px] text-white/75 capitalize">
+                            {(charMedia.three3dSpec?.archetype || 'cinematic-studio').replace(/-/g, ' ')}
+                          </span>
+                        </div>
+                      ) : (
+                        <img
+                          src={charMedia.keyframeUrl}
+                          alt={`${scene.title} consistent character`}
+                          className="w-full h-full object-cover"
+                        />
+                      )
+                    ) : showAnimPreview && anim ? (
                       anim.wanVideoUrl ? (
                         <video
                           src={anim.wanVideoUrl}
@@ -236,19 +362,41 @@ export function StoryboardEditor({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                        {videoStyle === 'animated' ? '3D AI Animated Scene' : 'HD Cinema Shot'}
+                        {videoStyle === 'character'
+                          ? 'Character Cast Shot'
+                          : videoStyle === 'animated'
+                            ? '3D AI Animated Scene'
+                            : 'HD Cinema Shot'}
                       </div>
                     )}
                     <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/75 text-white rounded">
-                      {showAnimPreview
-                        ? anim?.renderMode === 'wan-video'
-                          ? 'WAN 3D AI VIDEO'
-                          : anim?.renderMode === 'cgi-3d-depth'
-                            ? '3D CGI DEPTH'
-                            : 'THREE.JS 3D PBR'
-                        : bRoll?.mediaKind === 'video'
-                          ? 'HD VIDEO'
-                          : 'HD PHOTO'}
+                      {showHumanPreview && humanMedia
+                        ? humanMedia.renderMode === 'ltx-i2v-video' || humanMedia.renderMode === 'ltx-t2v-video'
+                          ? 'LTX AI VIDEO'
+                          : humanMedia.renderMode === 'wan22-i2v-video'
+                            ? 'WAN 2.2 VIDEO'
+                            : 'FLUX 2-SHOT'
+                        : showCharPreview && charMedia
+                          ? charMedia.renderMode === 'threejs-3d-character'
+                            ? `3D CHARACTER · ${(charMedia.storyAction || 'acting').replace(/-/g, ' ').toUpperCase()}`
+                            : charMedia.renderMode === 'wan-flf-video'
+                              ? 'WAN FLF VIDEO'
+                              : charMedia.renderMode === 'wan22-i2v-video' || charMedia.renderMode === 'kontext-wan-video' || charMedia.renderMode === 'pulid-wan-video'
+                                ? 'WAN 2.2 VIDEO'
+                                : charMedia.renderMode === 'wan21-i2v-video'
+                                  ? 'WAN 2.1 VIDEO'
+                                  : charMedia.renderMode === 'ltx-i2v-video'
+                                    ? 'LTX AI VIDEO'
+                                    : `CAST · #${charMedia.seed}`
+                          : showAnimPreview
+                            ? anim?.renderMode === 'wan-video'
+                              ? 'WAN 3D AI VIDEO'
+                              : anim?.renderMode === 'cgi-3d-depth'
+                                ? '3D CGI DEPTH'
+                                : 'THREE.JS 3D PBR'
+                            : bRoll?.mediaKind === 'video'
+                              ? 'HD VIDEO'
+                              : 'HD PHOTO'}
                     </span>
                   </div>
 
@@ -281,7 +429,17 @@ export function StoryboardEditor({
                     </div>
                   )}
 
-                  {showAnimPreview && anim?.artDirectionNote ? (
+                  {showHumanPreview && humanMedia?.videoStatusNote ? (
+                    <p className="text-[11px] text-slate-600 leading-snug bg-blue-50/50 border border-blue-100 rounded-md px-2.5 py-1.5">
+                      {humanMedia.actorNames?.length ? `${humanMedia.actorNames.join(' & ')}: ` : ''}
+                      {humanMedia.videoStatusNote}
+                    </p>
+                  ) : showCharPreview && charMedia?.videoStatusNote ? (
+                    <p className="text-[11px] text-slate-600 leading-snug bg-blue-50/50 border border-blue-100 rounded-md px-2.5 py-1.5">
+                      {charMedia.characterName ? `${charMedia.characterName}: ` : ''}
+                      {charMedia.videoStatusNote}
+                    </p>
+                  ) : showAnimPreview && anim?.artDirectionNote ? (
                     <p className="text-[11px] text-slate-600 leading-snug bg-blue-50/50 border border-blue-100 rounded-md px-2.5 py-1.5">
                       {anim.artDirectionNote} ({anim.motionStyle})
                     </p>

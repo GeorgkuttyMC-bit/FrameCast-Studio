@@ -40,6 +40,12 @@ interface LoadedSceneMedia {
   animBgImage: HTMLImageElement | null;
   animMidImage: HTMLImageElement | null;
   animFgImage: HTMLImageElement | null;
+  charVideo: HTMLVideoElement | null;
+  charImage: HTMLImageElement | null;
+  charSecondaryImage: HTMLImageElement | null;
+  humanActorVideo: HTMLVideoElement | null;
+  humanActorImage: HTMLImageElement | null;
+  humanActorSecondaryImage: HTMLImageElement | null;
 }
 
 const FPS = 30;
@@ -57,7 +63,9 @@ export function loadImageElement(src: string, timeoutMs = 8000): Promise<HTMLIma
       return;
     }
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     let settled = false;
     const finish = (val: HTMLImageElement | null) => {
       if (settled) return;
@@ -79,7 +87,9 @@ function loadVideoElement(src: string, timeoutMs = 9500): Promise<HTMLVideoEleme
       return;
     }
     const video = document.createElement('video');
-    video.crossOrigin = 'anonymous';
+    if (!src.startsWith('data:')) {
+      video.crossOrigin = 'anonymous';
+    }
     video.muted = true;
     video.loop = true;
     video.playsInline = true;
@@ -382,7 +392,13 @@ async function encodeInstagramWebCodecsMp4(params: {
       const sceneDur = sceneDurations[sceneIdx];
       const sceneFrames = Math.max(1, Math.round(sceneDur * FPS));
       const activeSceneVideo =
-        videoStyle === 'animated' ? media?.animWanVideo || null : media?.video || null;
+        videoStyle === 'human-actors'
+          ? media?.humanActorVideo || null
+          : videoStyle === 'character'
+            ? media?.charVideo || null
+            : videoStyle === 'animated'
+              ? media?.animWanVideo || null
+              : media?.video || null;
       const hasLiveVideo =
         Boolean(activeSceneVideo) &&
         (activeSceneVideo?.readyState ?? 0) >= 2 &&
@@ -428,6 +444,12 @@ async function encodeInstagramWebCodecsMp4(params: {
           animBgImage: media?.animBgImage || null,
           animMidImage: media?.animMidImage || null,
           animFgImage: media?.animFgImage || null,
+          charVideo: media?.charVideo || null,
+          charImage: media?.charImage || null,
+          charSecondaryImage: media?.charSecondaryImage || null,
+          humanActorVideo: media?.humanActorVideo || null,
+          humanActorImage: media?.humanActorImage || null,
+          humanActorSecondaryImage: media?.humanActorSecondaryImage || null,
         });
 
         const timestampUs = globalFrameIdx * FRAME_DURATION_US;
@@ -607,9 +629,11 @@ export async function exportFullVideo(options: {
       phase: 'preparing',
       percent: 6,
       message:
-        videoStyle === 'animated'
-          ? 'Loading 3D animated Wan clips, CGI keyframes, and narration audio…'
-          : 'Loading realistic HD footage, montage shots, and narration audio…',
+        videoStyle === 'human-actors'
+          ? 'Loading AI-generated realistic human actor videos, keyframes, and narration audio…'
+          : videoStyle === 'animated'
+            ? 'Loading 3D animated Wan clips, CGI keyframes, and narration audio…'
+            : 'Loading realistic HD footage, montage shots, and narration audio…',
     });
 
   const audioCtx = new AudioContext();
@@ -625,6 +649,8 @@ export async function exportFullVideo(options: {
     const scene = scenes[i];
     const bRoll = scene.visual.bRollMedia;
     const anim = scene.visual.animatedMedia;
+    const charMedia = scene.visual.characterMedia;
+    const humanMedia = scene.visual.humanActorMedia;
 
     const [
       buf,
@@ -637,6 +663,12 @@ export async function exportFullVideo(options: {
       animBgImage,
       animMidImage,
       animFgImage,
+      charVideo,
+      charImage,
+      charSecondaryImage,
+      humanActorVideo,
+      humanActorImage,
+      humanActorSecondaryImage,
     ] = await Promise.all([
       scene.audioDataUrl ? decodeSceneAudio(audioCtx, scene.audioDataUrl) : Promise.resolve(null),
       videoStyle === 'realistic' && bRoll?.videoUrl
@@ -666,6 +698,24 @@ export async function exportFullVideo(options: {
       videoStyle === 'animated' && anim?.foregroundSvgDataUrl
         ? loadImageElement(anim.foregroundSvgDataUrl)
         : Promise.resolve(null),
+      videoStyle === 'character' && charMedia?.videoUrl
+        ? loadVideoElement(charMedia.videoUrl, 12000)
+        : Promise.resolve(null),
+      videoStyle === 'character' && charMedia?.keyframeUrl
+        ? loadImageElement(charMedia.keyframeUrl, 10000)
+        : Promise.resolve(null),
+      videoStyle === 'character' && charMedia?.secondaryFaceUrl
+        ? loadImageElement(charMedia.secondaryFaceUrl, 10000)
+        : Promise.resolve(null),
+      videoStyle === 'human-actors' && humanMedia?.videoUrl
+        ? loadVideoElement(humanMedia.videoUrl, 12000)
+        : Promise.resolve(null),
+      videoStyle === 'human-actors' && humanMedia?.keyframeUrl
+        ? loadImageElement(humanMedia.keyframeUrl, 10000)
+        : Promise.resolve(null),
+      videoStyle === 'human-actors' && humanMedia?.secondaryKeyframeUrl
+        ? loadImageElement(humanMedia.secondaryKeyframeUrl, 10000)
+        : Promise.resolve(null),
     ]);
 
     decodedBuffers.push(buf);
@@ -679,6 +729,12 @@ export async function exportFullVideo(options: {
       animBgImage,
       animMidImage,
       animFgImage,
+      charVideo,
+      charImage,
+      charSecondaryImage,
+      humanActorVideo,
+      humanActorImage,
+      humanActorSecondaryImage,
     });
 
     const dur = buf ? buf.duration : scene.actualAudioDurationSec || scene.estimatedDurationSec || 7;
@@ -700,7 +756,14 @@ export async function exportFullVideo(options: {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 42) || 'framecast-cinema';
-  const styleSuffix = videoStyle === 'animated' ? '-3d-animated' : '';
+  const styleSuffix =
+    videoStyle === 'human-actors'
+      ? '-ai-actors'
+      : videoStyle === 'character'
+        ? '-character-consistent'
+        : videoStyle === 'animated'
+          ? '-3d-animated'
+          : '';
   const mp4FileName = `${safeSlug}${styleSuffix}-${aspectRatio.replace(':', 'x')}.mp4`;
 
   const releaseLoadedVideos = () => {
@@ -712,6 +775,14 @@ export async function exportFullVideo(options: {
       if (m.animWanVideo) {
         m.animWanVideo.pause();
         m.animWanVideo.src = '';
+      }
+      if (m.charVideo) {
+        m.charVideo.pause();
+        m.charVideo.src = '';
+      }
+      if (m.humanActorVideo) {
+        m.humanActorVideo.pause();
+        m.humanActorVideo.src = '';
       }
     }
   };
@@ -862,11 +933,17 @@ export async function exportFullVideo(options: {
         if (activePlayingVideoIdx >= 0) {
           loadedMedia[activePlayingVideoIdx]?.video?.pause();
           loadedMedia[activePlayingVideoIdx]?.animWanVideo?.pause();
+          loadedMedia[activePlayingVideoIdx]?.charVideo?.pause();
+          loadedMedia[activePlayingVideoIdx]?.humanActorVideo?.pause();
         }
         const nextVid =
-          videoStyle === 'animated'
-            ? loadedMedia[sceneIdx]?.animWanVideo
-            : loadedMedia[sceneIdx]?.video;
+          videoStyle === 'human-actors'
+            ? loadedMedia[sceneIdx]?.humanActorVideo
+            : videoStyle === 'character'
+              ? loadedMedia[sceneIdx]?.charVideo
+              : videoStyle === 'animated'
+                ? loadedMedia[sceneIdx]?.animWanVideo
+                : loadedMedia[sceneIdx]?.video;
         if (nextVid) {
           nextVid.currentTime = 0;
           nextVid.play().catch(() => {});
@@ -897,6 +974,12 @@ export async function exportFullVideo(options: {
         animBgImage: media?.animBgImage || null,
         animMidImage: media?.animMidImage || null,
         animFgImage: media?.animFgImage || null,
+        charVideo: media?.charVideo || null,
+        charImage: media?.charImage || null,
+        charSecondaryImage: media?.charSecondaryImage || null,
+        humanActorVideo: media?.humanActorVideo || null,
+        humanActorImage: media?.humanActorImage || null,
+        humanActorSecondaryImage: media?.humanActorSecondaryImage || null,
       });
 
       const pct = Math.min(82, 20 + Math.round((elapsedSec / totalDurationSec) * 62));

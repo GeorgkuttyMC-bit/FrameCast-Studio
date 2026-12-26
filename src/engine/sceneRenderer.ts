@@ -30,6 +30,12 @@ export interface RenderFrameParams {
   animBgImage?: HTMLImageElement | null;
   animMidImage?: HTMLImageElement | null;
   animFgImage?: HTMLImageElement | null;
+  charVideo?: HTMLVideoElement | null;
+  charImage?: HTMLImageElement | null;
+  charSecondaryImage?: HTMLImageElement | null;
+  humanActorVideo?: HTMLVideoElement | null;
+  humanActorImage?: HTMLImageElement | null;
+  humanActorSecondaryImage?: HTMLImageElement | null;
 }
 
 const FONT_STACK =
@@ -1010,6 +1016,12 @@ export function renderStudioFrame(params: RenderFrameParams): void {
     animBgImage,
     animMidImage,
     animFgImage,
+    charVideo,
+    charImage,
+    charSecondaryImage,
+    humanActorVideo,
+    humanActorImage,
+    humanActorSecondaryImage,
   } = params;
 
   const safeDur = Math.max(2, sceneDurationSec || scene.estimatedDurationSec || 7);
@@ -1017,7 +1029,252 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   const motion: CameraMotionType = scene.visual.cameraMotion || 'dolly-in';
   const grade: CinemaColorGrade = scene.visual.colorGrade || 'cinematic-teal';
 
-  if (videoStyle === 'animated') {
+  if (videoStyle === 'human-actors') {
+    const hasActorVideo =
+      Boolean(humanActorVideo) &&
+      (humanActorVideo?.readyState ?? 0) >= 2 &&
+      (humanActorVideo?.videoWidth ?? 0) > 0 &&
+      (humanActorVideo?.videoHeight ?? 0) > 0;
+    const hasActorImg1 =
+      Boolean(humanActorImage) &&
+      Boolean(humanActorImage?.complete) &&
+      (humanActorImage?.naturalWidth ?? 0) > 0 &&
+      (humanActorImage?.naturalHeight ?? 0) > 0;
+    const hasActorImg2 =
+      Boolean(humanActorSecondaryImage) &&
+      Boolean(humanActorSecondaryImage?.complete) &&
+      (humanActorSecondaryImage?.naturalWidth ?? 0) > 0 &&
+      (humanActorSecondaryImage?.naturalHeight ?? 0) > 0;
+
+    ctx.fillStyle = '#070b12';
+    ctx.fillRect(0, 0, width, height);
+
+    if (hasActorVideo && humanActorVideo) {
+      drawCoverWithCameraMotion(
+        ctx,
+        humanActorVideo,
+        humanActorVideo.videoWidth,
+        humanActorVideo.videoHeight,
+        width,
+        height,
+        progress,
+        motion,
+        true,
+        1
+      );
+      applyFilmicColorGrade(ctx, width, height, grade);
+    } else if (hasActorImg1 && humanActorImage) {
+      if (hasActorImg2 && humanActorSecondaryImage) {
+        const cutPoint = 0.52;
+        const fadeLen = 0.08;
+        if (progress < cutPoint - fadeLen) {
+          drawCoverWithCameraMotion(
+            ctx,
+            humanActorImage,
+            humanActorImage.naturalWidth,
+            humanActorImage.naturalHeight,
+            width,
+            height,
+            clamp(progress / cutPoint, 0, 1),
+            'dolly-in',
+            false,
+            1
+          );
+        } else if (progress < cutPoint + fadeLen) {
+          const blend = easeInOutCubic((progress - (cutPoint - fadeLen)) / (fadeLen * 2));
+          drawCoverWithCameraMotion(
+            ctx,
+            humanActorImage,
+            humanActorImage.naturalWidth,
+            humanActorImage.naturalHeight,
+            width,
+            height,
+            1,
+            'dolly-in',
+            false,
+            1
+          );
+          drawCoverWithCameraMotion(
+            ctx,
+            humanActorSecondaryImage,
+            humanActorSecondaryImage.naturalWidth,
+            humanActorSecondaryImage.naturalHeight,
+            width,
+            height,
+            clamp((progress - (cutPoint - fadeLen)) / (1 - (cutPoint - fadeLen)), 0, 1),
+            'pan-right',
+            false,
+            blend
+          );
+        } else {
+          drawCoverWithCameraMotion(
+            ctx,
+            humanActorSecondaryImage,
+            humanActorSecondaryImage.naturalWidth,
+            humanActorSecondaryImage.naturalHeight,
+            width,
+            height,
+            clamp((progress - cutPoint) / (1 - cutPoint), 0, 1),
+            'pan-right',
+            false,
+            1
+          );
+        }
+      } else {
+        drawCoverWithCameraMotion(
+          ctx,
+          humanActorImage,
+          humanActorImage.naturalWidth,
+          humanActorImage.naturalHeight,
+          width,
+          height,
+          progress,
+          motion,
+          false,
+          1
+        );
+      }
+      applyFilmicColorGrade(ctx, width, height, grade);
+    } else {
+      drawAtmosphericBackdrop(
+        ctx,
+        width,
+        height,
+        scene.visual.bRollTheme || 'studio-abstract',
+        sceneElapsedSec,
+        Boolean(scene.visual.humanActorMedia?.loading)
+      );
+      applyFilmicColorGrade(ctx, width, height, grade);
+    }
+  } else if (videoStyle === 'character') {
+    const hasCharVideo =
+      Boolean(charVideo) &&
+      (charVideo?.readyState ?? 0) >= 2 &&
+      (charVideo?.videoWidth ?? 0) > 0 &&
+      (charVideo?.videoHeight ?? 0) > 0;
+    const hasCharImage =
+      Boolean(charImage) &&
+      Boolean(charImage?.complete) &&
+      (charImage?.naturalWidth ?? 0) > 0 &&
+      (charImage?.naturalHeight ?? 0) > 0;
+
+    ctx.fillStyle = '#070b12';
+    ctx.fillRect(0, 0, width, height);
+
+    if (hasCharVideo && charVideo) {
+      drawCoverWithCameraMotion(
+        ctx,
+        charVideo,
+        charVideo.videoWidth,
+        charVideo.videoHeight,
+        width,
+        height,
+        progress,
+        motion,
+        true,
+        1
+      );
+      applyFilmicColorGrade(ctx, width, height, grade);
+    } else if (scene.visual.characterMedia && !scene.visual.characterMedia.loading) {
+      const cm = scene.visual.characterMedia;
+      const spec = cm.three3dSpec || {
+        archetype: 'cinematic-studio' as const,
+        lightingMood: 'golden-hour' as const,
+        cameraRig: 'orbit-hero' as const,
+        heroTitleHint: scene.title,
+        keyLightHex: '#ffd8a8',
+        rimLightHex: scene.visual.accentHex || '#38bdf8',
+        fogHex: '#122033',
+        groundHex: '#1c2635',
+        accentHex: scene.visual.accentHex || '#3b82f6',
+        waterReflective: false,
+        particleStyle: 'dust-motes' as const,
+      };
+      const rendered3dChar = three3DCinemaRenderer.render3DCharacterWorldToCanvas({
+        targetCtx: ctx,
+        width,
+        height,
+        sceneId: scene.id,
+        spec,
+        primaryFaceImage: hasCharImage ? charImage || null : null,
+        primaryAppearance: cm.appearance3d,
+        secondaryFaceImage: charSecondaryImage || null,
+        secondaryAppearance: cm.secondaryAppearance3d,
+        storyAction: cm.storyAction || 'present-explain',
+        cameraShot: cm.cameraShot || 'medium-hero',
+        elapsedSec: sceneElapsedSec,
+        durationSec: safeDur,
+      });
+      if (!rendered3dChar && hasCharImage && charImage) {
+        drawCoverWithCameraMotion(
+          ctx,
+          charImage,
+          charImage.naturalWidth,
+          charImage.naturalHeight,
+          width,
+          height,
+          progress,
+          motion,
+          false,
+          1
+        );
+      }
+      applyFilmicColorGrade(ctx, width, height, grade);
+    } else if (hasCharImage && charImage) {
+      const framingRig =
+        scene.visual.characterMedia?.framing === 'close-up'
+          ? 'dolly-in'
+          : scene.visual.characterMedia?.framing === 'wide-establishing'
+            ? 'crane-reveal'
+            : 'orbit-hero';
+      const rendered3d = three3DCinemaRenderer.render3DDepthCgiToCanvas({
+        targetCtx: ctx,
+        width,
+        height,
+        cgiImage: charImage,
+        spec: {
+          archetype: 'cinematic-studio',
+          lightingMood: 'golden-hour',
+          cameraRig: framingRig,
+          heroTitleHint: scene.title,
+          keyLightHex: '#ffd8a8',
+          rimLightHex: scene.visual.accentHex || '#38bdf8',
+          fogHex: '#0b1220',
+          groundHex: '#111827',
+          accentHex: scene.visual.accentHex || '#38bdf8',
+          waterReflective: false,
+          particleStyle: 'dust-motes',
+        },
+        elapsedSec: sceneElapsedSec,
+        durationSec: safeDur,
+      });
+      if (!rendered3d) {
+        drawCoverWithCameraMotion(
+          ctx,
+          charImage,
+          charImage.naturalWidth,
+          charImage.naturalHeight,
+          width,
+          height,
+          progress,
+          motion,
+          false,
+          1
+        );
+      }
+      applyFilmicColorGrade(ctx, width, height, grade);
+    } else {
+      drawAtmosphericBackdrop(
+        ctx,
+        width,
+        height,
+        scene.visual.bRollTheme || 'studio-abstract',
+        sceneElapsedSec,
+        Boolean(scene.visual.characterMedia?.loading)
+      );
+      applyFilmicColorGrade(ctx, width, height, grade);
+    }
+  } else if (videoStyle === 'animated') {
     renderAnimatedSceneLayers({
       ctx,
       width,

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clapperboard,
   Film,
   Layers,
   Loader2,
@@ -7,6 +8,7 @@ import {
   Play,
   RotateCcw,
   Subtitles,
+  UserCheck,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -14,10 +16,14 @@ import { renderStudioFrame } from '../engine/sceneRenderer';
 import {
   AnimatedSceneAsset,
   BRollMediaAsset,
+  CharacterBible,
   CinemaColorGrade,
   CinemaOverlayStyle,
   getVideoDimensions,
+  HumanActorCastBible,
   isAnimatedSceneReady,
+  isCharacterSceneReady,
+  isHumanActorSceneReady,
   StoryboardScene,
   VIDEO_LANGUAGE_OPTIONS,
   VideoAspectRatio,
@@ -38,6 +44,12 @@ interface VideoMonitorProps {
   onVideoStyleChange: (style: VideoOutputStyle) => void;
   isGeneratingAnimation: boolean;
   onGenerateAnimatedVideo: () => void;
+  isGeneratingCharacters: boolean;
+  onGenerateCharacterVideo: () => void;
+  characterBible: CharacterBible | null;
+  isGeneratingHumanActors: boolean;
+  onGenerateHumanActorVideo: () => void;
+  humanActorCastBible: HumanActorCastBible | null;
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
 }
@@ -55,6 +67,12 @@ export function VideoMonitor({
   onVideoStyleChange,
   isGeneratingAnimation,
   onGenerateAnimatedVideo,
+  isGeneratingCharacters,
+  onGenerateCharacterVideo,
+  characterBible,
+  isGeneratingHumanActors,
+  onGenerateHumanActorVideo,
+  humanActorCastBible,
   showSubtitles,
   onToggleSubtitles,
 }: VideoMonitorProps) {
@@ -73,6 +91,16 @@ export function VideoMonitor({
   const animBgRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const animMidRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const animFgRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
+  // Per-scene cached character-consistent videos and keyframes
+  const charVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const charImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const charSecondaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+
+  // Per-scene cached realistic human AI actor videos & FLUX keyframes
+  const humanActorVideosRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const humanActorImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const humanActorSecondaryImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
@@ -246,8 +274,135 @@ export function VideoMonitor({
     for (const id of animFgRef.current.keys()) {
       if (!validIds.has(id)) animFgRef.current.delete(id);
     }
+    for (const [id, vid] of charVideosRef.current.entries()) {
+      if (!validIds.has(id)) {
+        vid.pause();
+        vid.src = '';
+        charVideosRef.current.delete(id);
+      }
+    }
+    for (const id of charImagesRef.current.keys()) {
+      if (!validIds.has(id)) charImagesRef.current.delete(id);
+    }
+    for (const id of charSecondaryImagesRef.current.keys()) {
+      if (!validIds.has(id)) charSecondaryImagesRef.current.delete(id);
+    }
+    for (const [id, vid] of humanActorVideosRef.current.entries()) {
+      if (!validIds.has(id)) {
+        vid.pause();
+        vid.src = '';
+        humanActorVideosRef.current.delete(id);
+      }
+    }
+    for (const id of humanActorImagesRef.current.keys()) {
+      if (!validIds.has(id)) humanActorImagesRef.current.delete(id);
+    }
+    for (const id of humanActorSecondaryImagesRef.current.keys()) {
+      if (!validIds.has(id)) humanActorSecondaryImagesRef.current.delete(id);
+    }
 
     for (const sc of effectiveScenes) {
+      // Preload realistic human AI actor video & FLUX keyframes
+      const humanMedia = sc.visual.humanActorMedia;
+      if (humanMedia) {
+        if (humanMedia.videoUrl) {
+          const exVid = humanActorVideosRef.current.get(sc.id);
+          if (!exVid || exVid.dataset.src !== humanMedia.videoUrl) {
+            if (exVid) {
+              exVid.pause();
+              exVid.src = '';
+            }
+            const video = document.createElement('video');
+            video.dataset.src = humanMedia.videoUrl;
+            if (!humanMedia.videoUrl.startsWith('data:')) {
+              video.crossOrigin = 'anonymous';
+            }
+            video.muted = true;
+            video.loop = true;
+            video.playsInline = true;
+            video.preload = 'auto';
+            video.src = humanMedia.videoUrl;
+            video.load();
+            video.play().catch(() => {});
+            humanActorVideosRef.current.set(sc.id, video);
+          }
+        }
+        if (humanMedia.keyframeUrl) {
+          const exImg = humanActorImagesRef.current.get(sc.id);
+          if (!exImg || exImg.dataset.src !== humanMedia.keyframeUrl) {
+            const img = new Image();
+            img.dataset.src = humanMedia.keyframeUrl;
+            if (!humanMedia.keyframeUrl.startsWith('data:')) {
+              img.crossOrigin = 'anonymous';
+            }
+            img.src = humanMedia.keyframeUrl;
+            humanActorImagesRef.current.set(sc.id, img);
+          }
+        }
+        if (humanMedia.secondaryKeyframeUrl) {
+          const exSec = humanActorSecondaryImagesRef.current.get(sc.id);
+          if (!exSec || exSec.dataset.src !== humanMedia.secondaryKeyframeUrl) {
+            const img2 = new Image();
+            img2.dataset.src = humanMedia.secondaryKeyframeUrl;
+            if (!humanMedia.secondaryKeyframeUrl.startsWith('data:')) {
+              img2.crossOrigin = 'anonymous';
+            }
+            img2.src = humanMedia.secondaryKeyframeUrl;
+            humanActorSecondaryImagesRef.current.set(sc.id, img2);
+          }
+        }
+      }
+      // Preload character-consistent video & keyframe
+      const charMedia = sc.visual.characterMedia;
+      if (charMedia) {
+        if (charMedia.videoUrl) {
+          const exVid = charVideosRef.current.get(sc.id);
+          if (!exVid || exVid.dataset.src !== charMedia.videoUrl) {
+            if (exVid) {
+              exVid.pause();
+              exVid.src = '';
+            }
+            const video = document.createElement('video');
+            video.dataset.src = charMedia.videoUrl;
+            if (!charMedia.videoUrl.startsWith('data:')) {
+              video.crossOrigin = 'anonymous';
+            }
+            video.muted = true;
+            video.loop = true;
+            video.playsInline = true;
+            video.preload = 'auto';
+            video.src = charMedia.videoUrl;
+            video.load();
+            video.play().catch(() => {});
+            charVideosRef.current.set(sc.id, video);
+          }
+        }
+        if (charMedia.keyframeUrl) {
+          const exImg = charImagesRef.current.get(sc.id);
+          if (!exImg || exImg.dataset.src !== charMedia.keyframeUrl) {
+            const img = new Image();
+            img.dataset.src = charMedia.keyframeUrl;
+            if (!charMedia.keyframeUrl.startsWith('data:')) {
+              img.crossOrigin = 'anonymous';
+            }
+            img.src = charMedia.keyframeUrl;
+            charImagesRef.current.set(sc.id, img);
+          }
+        }
+        if (charMedia.secondaryFaceUrl) {
+          const exSec = charSecondaryImagesRef.current.get(sc.id);
+          if (!exSec || exSec.dataset.src !== charMedia.secondaryFaceUrl) {
+            const img2 = new Image();
+            img2.dataset.src = charMedia.secondaryFaceUrl;
+            if (!charMedia.secondaryFaceUrl.startsWith('data:')) {
+              img2.crossOrigin = 'anonymous';
+            }
+            img2.src = charMedia.secondaryFaceUrl;
+            charSecondaryImagesRef.current.set(sc.id, img2);
+          }
+        }
+      }
+
       // Preload 3D Animated media (Wan 2.2/2.1 MP4 video, FLUX 3D CGI keyframe, and legacy layers)
       const anim = sc.visual.animatedMedia;
       if (anim) {
@@ -399,10 +554,20 @@ export function VideoMonitor({
         vid.src = '';
       }
       animWanVideosRef.current.clear();
+      for (const vid of charVideosRef.current.values()) {
+        vid.pause();
+        vid.src = '';
+      }
+      charVideosRef.current.clear();
+      for (const vid of humanActorVideosRef.current.values()) {
+        vid.pause();
+        vid.src = '';
+      }
+      humanActorVideosRef.current.clear();
     };
   }, []);
 
-  // Keep active scene's HD cinema or Wan 3D video clip playing smoothly
+  // Keep active scene's HD cinema, Wan 3D, or Character video clip playing smoothly
   useEffect(() => {
     for (const [id, vid] of bRollVideosRef.current.entries()) {
       if (id === currentScene.id) {
@@ -412,6 +577,20 @@ export function VideoMonitor({
       }
     }
     for (const [id, vid] of animWanVideosRef.current.entries()) {
+      if (id === currentScene.id) {
+        if (vid.paused) vid.play().catch(() => {});
+      } else {
+        if (!vid.paused) vid.pause();
+      }
+    }
+    for (const [id, vid] of charVideosRef.current.entries()) {
+      if (id === currentScene.id) {
+        if (vid.paused) vid.play().catch(() => {});
+      } else {
+        if (!vid.paused) vid.pause();
+      }
+    }
+    for (const [id, vid] of humanActorVideosRef.current.entries()) {
       if (id === currentScene.id) {
         if (vid.paused) vid.play().catch(() => {});
       } else {
@@ -515,6 +694,12 @@ export function VideoMonitor({
             animBgImage: animBgRef.current.get(scene.id) || null,
             animMidImage: animMidRef.current.get(scene.id) || null,
             animFgImage: animFgRef.current.get(scene.id) || null,
+            charVideo: charVideosRef.current.get(scene.id) || null,
+            charImage: charImagesRef.current.get(scene.id) || null,
+            charSecondaryImage: charSecondaryImagesRef.current.get(scene.id) || null,
+            humanActorVideo: humanActorVideosRef.current.get(scene.id) || null,
+            humanActorImage: humanActorImagesRef.current.get(scene.id) || null,
+            humanActorSecondaryImage: humanActorSecondaryImagesRef.current.get(scene.id) || null,
           });
         }
       }
@@ -554,8 +739,14 @@ export function VideoMonitor({
 
   const bRollSource = currentScene.visual.bRollMedia?.sourceLabel || 'HD Cinema Engine';
   const animAsset = currentScene.visual.animatedMedia;
+  const charAsset = currentScene.visual.characterMedia;
+  const humanAsset = currentScene.visual.humanActorMedia;
   const hasAnimatedScenes =
     scenes.length > 0 && scenes.some((s) => isAnimatedSceneReady(s.visual.animatedMedia));
+  const hasCharacterScenes =
+    scenes.length > 0 && scenes.some((s) => isCharacterSceneReady(s.visual.characterMedia));
+  const hasHumanActorScenes =
+    scenes.length > 0 && scenes.some((s) => isHumanActorSceneReady(s.visual.humanActorMedia));
   const langLabel = VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English';
   const progressPct = Math.min(100, (sceneElapsedSec / currentDuration) * 100);
 
@@ -563,6 +754,20 @@ export function VideoMonitor({
     onVideoStyleChange('animated');
     if (scenes.length > 0 && !hasAnimatedScenes && !isGeneratingAnimation) {
       onGenerateAnimatedVideo();
+    }
+  };
+
+  const handleSelectCharacterTab = () => {
+    onVideoStyleChange('character');
+    if (scenes.length > 0 && !hasCharacterScenes && !isGeneratingCharacters) {
+      onGenerateCharacterVideo();
+    }
+  };
+
+  const handleSelectHumanActorsTab = () => {
+    onVideoStyleChange('human-actors');
+    if (scenes.length > 0 && !hasHumanActorScenes && !isGeneratingHumanActors) {
+      onGenerateHumanActorVideo();
     }
   };
 
@@ -581,11 +786,18 @@ export function VideoMonitor({
             aspectRatio: `${canvasWidth} / ${canvasHeight}`,
           }}
         />
-        {(isGeneratingAnimation || (videoStyle === 'animated' && sampleAnimLoading)) && (
+        {(isGeneratingAnimation ||
+          isGeneratingCharacters ||
+          isGeneratingHumanActors ||
+          (videoStyle === 'animated' && sampleAnimLoading)) && (
           <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
             <span className="text-xs font-medium">
-              Generating realistic 3D animated scene (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…
+              {isGeneratingHumanActors
+                ? 'Casting photorealistic human actors & generating 30fps AI video (FLUX.1 + LTX-Video)…'
+                : isGeneratingCharacters
+                  ? 'Building articulated 3D characters from your exact face & directing story animation…'
+                  : 'Generating realistic 3D animated scene (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…'}
             </span>
           </div>
         )}
@@ -669,6 +881,32 @@ export function VideoMonitor({
                 <Layers className="w-3 h-3" />
                 <span>3D AI Video</span>
               </button>
+              <button
+                type="button"
+                onClick={handleSelectCharacterTab}
+                disabled={isGeneratingCharacters}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors disabled:opacity-60 ${
+                  videoStyle === 'character'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <UserCheck className="w-3 h-3" />
+                <span>3D Cast</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSelectHumanActorsTab}
+                disabled={isGeneratingHumanActors}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors disabled:opacity-60 ${
+                  videoStyle === 'human-actors'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Clapperboard className="w-3 h-3" />
+                <span>AI Actors</span>
+              </button>
             </div>
 
             <button
@@ -699,32 +937,64 @@ export function VideoMonitor({
         <div className="space-y-1 pt-2 border-t border-slate-100">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <div className="inline-flex items-center gap-1.5 min-w-0">
-              {videoStyle === 'animated' ? (
+              {videoStyle === 'human-actors' ? (
+                <Clapperboard className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              ) : videoStyle === 'character' ? (
+                <UserCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+              ) : videoStyle === 'animated' ? (
                 <Layers className="w-3.5 h-3.5 text-blue-500 shrink-0" />
               ) : (
                 <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               )}
               <span className="truncate">
-                {videoStyle === 'animated'
-                  ? animAsset
-                    ? `${animAsset.engineLabel || 'Realistic 3D AI Video'} · ${animAsset.three3dSpec?.archetype || animAsset.motionStyle}`
-                    : '3D AI Video Engine (Wan 2.2 / FLUX / Three.js) · Click 3D AI Video'
-                  : `${bRollSource}${
-                      currentScene.visual.bRollMedia?.tertiaryImageUrl
-                        ? ' · 3-Shot Sequence'
-                        : currentScene.visual.bRollMedia?.secondaryImageUrl
-                          ? ' · 2-Shot Cut'
-                          : ''
-                    }`}
+                {videoStyle === 'human-actors'
+                  ? humanAsset
+                    ? `${humanAsset.engineLabel} · ${humanAsset.actorNames.join(' & ')}`
+                    : humanActorCastBible
+                      ? `${humanActorCastBible.actors.map((a) => a.name).join(', ')} cast · Click AI Actors to generate scenes`
+                      : 'Realistic Human AI Video (FLUX.1-schnell + LTX-Video Free)'
+                  : videoStyle === 'character'
+                    ? charAsset
+                      ? charAsset.renderMode === 'threejs-3d-character'
+                        ? `${charAsset.engineLabel} · ${(charAsset.storyAction || 'acting').replace(/-/g, ' ')} · ${(charAsset.three3dSpec?.archetype || 'cinematic-studio').replace(/-/g, ' ')}`
+                        : `${charAsset.engineLabel} · Seed #${charAsset.seed} · ${charAsset.directorModelLabel}`
+                      : characterBible
+                        ? `${characterBible.name} locked (Seed #${characterBible.seed}) · Click 3D Cast to animate in 3D`
+                        : '3D Character Engine (Exact Face + Story Animation + 3D Worlds)'
+                    : videoStyle === 'animated'
+                      ? animAsset
+                        ? `${animAsset.engineLabel || 'Realistic 3D AI Video'} · ${animAsset.three3dSpec?.archetype || animAsset.motionStyle}`
+                        : '3D AI Video Engine (Wan 2.2 / FLUX / Three.js) · Click 3D AI Video'
+                      : `${bRollSource}${
+                          currentScene.visual.bRollMedia?.tertiaryImageUrl
+                            ? ' · 3-Shot Sequence'
+                            : currentScene.visual.bRollMedia?.secondaryImageUrl
+                              ? ' · 2-Shot Cut'
+                              : ''
+                        }`}
               </span>
             </div>
             <span className="font-mono text-[11px] text-slate-500 shrink-0">
               {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} ·{' '}
-              {videoStyle === 'animated'
-                ? animAsset?.three3dSpec?.cameraRig || animAsset?.motionStyle || 'dolly-in'
-                : currentScene.visual.cameraMotion}
+              {videoStyle === 'human-actors'
+                ? humanAsset?.framing || currentScene.visual.cameraMotion
+                : videoStyle === 'character'
+                  ? charAsset?.cameraShot || charAsset?.framing || currentScene.visual.cameraMotion
+                  : videoStyle === 'animated'
+                    ? animAsset?.three3dSpec?.cameraRig || animAsset?.motionStyle || 'dolly-in'
+                    : currentScene.visual.cameraMotion}
             </span>
           </div>
+          {videoStyle === 'human-actors' && (humanAsset?.videoStatusNote || humanAsset?.directorNote) && (
+            <p className="text-[11px] text-slate-500 truncate">
+              {humanAsset.videoStatusNote || humanAsset.directorNote}
+            </p>
+          )}
+          {videoStyle === 'character' && (charAsset?.videoStatusNote || charAsset?.directorNote) && (
+            <p className="text-[11px] text-slate-500 truncate">
+              {charAsset.videoStatusNote || `Continuity note: ${charAsset.directorNote}`}
+            </p>
+          )}
           {videoStyle === 'animated' && animAsset?.artDirectionNote && (
             <p className="text-[11px] text-slate-500 truncate">
               3D direction: {animAsset.artDirectionNote}

@@ -16,13 +16,20 @@ import {
   AgentStageId,
   AgentStageState,
   AnimatedSceneAsset,
+  AttachedCharacterRef,
   BRollMediaAsset,
   CameraMotionType,
+  CharacterBible,
+  CharacterSceneAsset,
   CinemaColorGrade,
   CinemaOverlayStyle,
   ContentAnalysisResult,
   getVideoDimensions,
+  HumanActorCastBible,
+  HumanActorSceneAsset,
   isAnimatedSceneReady,
+  isCharacterSceneReady,
+  isHumanActorSceneReady,
   QualityCheckItem,
   QualityReviewResult,
   SavedProjectSummary,
@@ -195,6 +202,24 @@ export default function App() {
   const [isGeneratingAnimation, setIsGeneratingAnimation] = useState(false);
   const [animationProgressText, setAnimationProgressText] = useState<string | null>(null);
 
+  // Character-Consistent Realistic Video state (NVIDIA Nemotron 3 Director + Kontext/PuLID + Wan)
+  const [nemotronDirectorLabel, setNemotronDirectorLabel] = useState('Nemotron 3 / Gemini Fallback');
+  const [characterNameHint, setCharacterNameHint] = useState('');
+  const [characterDescriptionHint, setCharacterDescriptionHint] = useState('');
+  const [attachedCharacters, setAttachedCharacters] = useState<AttachedCharacterRef[]>([]);
+  const [directAnimateMode, setDirectAnimateMode] = useState(true);
+  const [characterBible, setCharacterBible] = useState<CharacterBible | null>(null);
+  const [isGeneratingCharacters, setIsGeneratingCharacters] = useState(false);
+  const [characterProgressText, setCharacterProgressText] = useState<string | null>(null);
+  const [charLoadingSceneId, setCharLoadingSceneId] = useState<string | null>(null);
+
+  // Realistic Human AI Actors state (Free FLUX.1-schnell + LTX-Video Distilled 30fps)
+  const [castingStyleHint, setCastingStyleHint] = useState('');
+  const [humanActorCastBible, setHumanActorCastBible] = useState<HumanActorCastBible | null>(null);
+  const [isGeneratingHumanActors, setIsGeneratingHumanActors] = useState(false);
+  const [humanActorsProgressText, setHumanActorsProgressText] = useState<string | null>(null);
+  const [humanActorLoadingSceneId, setHumanActorLoadingSceneId] = useState<string | null>(null);
+
   // Quality review & export state
   const [qualityReview, setQualityReview] = useState<QualityReviewResult | null>(null);
   const [isReviewLoading, setIsReviewLoading] = useState(false);
@@ -224,6 +249,9 @@ export default function App() {
       .then((d) => {
         if (d && typeof d.ffmpegAvailable === 'boolean') {
           setFfmpegAvailable(d.ffmpegAvailable);
+        }
+        if (d?.models?.nemotronDirector && typeof d.models.nemotronDirector === 'string') {
+          setNemotronDirectorLabel(d.models.nemotronDirector);
         }
       })
       .catch(() => {});
@@ -280,6 +308,7 @@ export default function App() {
             hasAudio: Boolean(s.audioDataUrl),
             mediaKind: s.visual.bRollMedia?.mediaKind || 'procedural',
             hasAnimatedMedia: isAnimatedSceneReady(s.visual.animatedMedia),
+            hasCharacterMedia: isCharacterSceneReady(s.visual.characterMedia),
             cameraMotion: s.visual.cameraMotion,
             overlayStyle: s.visual.overlayStyle,
           })),
@@ -326,6 +355,24 @@ export default function App() {
             agentGroup: 'Wan 2.2 / FLUX 3D CGI / Three.js PBR',
             modelLabel: 'Wan 2.2 + FLUX.1 + Gemini 4 (Free)',
             detail: 'Generates realistic 3D animated scenes using free Wan 2.2/2.1, FLUX 3D CGI, and real-time Three.js PBR worlds.',
+          };
+        }
+        if (s.id === 'visual-assets' && videoStyle === 'human-actors') {
+          return {
+            ...s,
+            label: '4A. AI Human Actors Director',
+            agentGroup: 'FLUX.1-schnell + LTX-Video Distilled (Free)',
+            modelLabel: 'FLUX.1-schnell + LTX-Video AI (Free)',
+            detail: 'Casts realistic human actors matching your story and generates 30fps live-action AI video clips.',
+          };
+        }
+        if (s.id === 'visual-assets' && videoStyle === 'character') {
+          return {
+            ...s,
+            label: '4A. Character Consistency Director',
+            agentGroup: 'NVIDIA Nemotron 3 + Kontext / PuLID + Wan',
+            modelLabel: `${nemotronDirectorLabel} + FLUX Kontext / PuLID + Wan 2.2`,
+            detail: 'Builds a locked character bible & shoots every scene with the same face, hair, and wardrobe.',
           };
         }
         return s;
@@ -442,9 +489,13 @@ export default function App() {
       updateStage('visual-assets', {
         status: 'running',
         detail:
-          videoStyle === 'animated'
-            ? `AI Animation Art Director illustrating ${initialScenes.length} bespoke 3-layer 2.5D animated scenes with free-tier Gemini…`
-            : `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
+          videoStyle === 'human-actors'
+            ? `Casting realistic human actors & filming ${initialScenes.length} live-action AI video scenes (FLUX.1 + LTX-Video)…`
+            : videoStyle === 'character'
+              ? `NVIDIA Nemotron 3 casting locked Character Bible & shooting ${initialScenes.length} consistent character scenes…`
+              : videoStyle === 'animated'
+                ? `AI Animation Director rendering ${initialScenes.length} realistic 3D animated scenes…`
+                : `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
       });
 
       const t4Voice = performance.now();
@@ -559,7 +610,131 @@ export default function App() {
       };
 
       const footagePromise = (async () => {
-        if (videoStyle === 'animated') {
+        if (videoStyle === 'human-actors') {
+          let activeCast = humanActorCastBible;
+          if (!activeCast) {
+            const castRes = await postJson<{ castBible: HumanActorCastBible }>(
+              '/api/agents/cast-human-actors',
+              {
+                projectTitle: analysisRes.projectTitle,
+                storySummary: analysisRes.summary,
+                tone,
+                language,
+                castingStyleHint,
+              }
+            );
+            activeCast = castRes.castBible;
+            setHumanActorCastBible(activeCast);
+          }
+
+          let filmedHits = 0;
+          for (let i = 0; i < sceneDrafts.length; i++) {
+            const current = sceneDrafts[i];
+            try {
+              const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
+                '/api/agents/generate-human-actor-scene',
+                {
+                  sceneTitle: current.title,
+                  exactVisualSubject: current.visual.exactVisualSubject || current.title,
+                  shotPrompt: current.visual.shotPrompt || '',
+                  narration: current.narration || '',
+                  colorGrade: current.visual.colorGrade || defaultColorGrade,
+                  aspectRatio,
+                  sceneIndex: i,
+                  castBible: activeCast,
+                }
+              );
+              if (res.humanActorMedia) {
+                filmedHits += 1;
+                sceneDrafts[i] = {
+                  ...sceneDrafts[i],
+                  visual: {
+                    ...sceneDrafts[i].visual,
+                    humanActorMedia: { ...res.humanActorMedia, loading: false },
+                  },
+                };
+              }
+            } catch {
+              // Keep existing scene state if an individual shot fails
+            }
+            footageDone += 1;
+            setScenes([...sceneDrafts]);
+            updateStage('visual-assets', {
+              status: 'running',
+              detail: `Filmed ${footageDone}/${sceneDrafts.length} realistic human AI actor scenes (FLUX.1 + LTX-Video)…`,
+            });
+          }
+          updateStage('visual-assets', {
+            status: 'done',
+            durationMs: performance.now() - t4Footage,
+            detail: `Filmed ${filmedHits}/${sceneDrafts.length} realistic human AI actor scenes (${activeCast.actors.map((a) => a.name).join(', ')}).`,
+          });
+        } else if (videoStyle === 'character') {
+          // Step 1: Design locked Character Bible + validated attached character cast via Nemotron 3
+          let activeBible = characterBible;
+          if (!activeBible || attachedCharacters.length > 0) {
+            const bibleRes = await postJson<{ characterBible: CharacterBible }>(
+              '/api/agents/design-character-bible',
+              {
+                projectTitle: analysisRes.projectTitle,
+                storySummary: analysisRes.summary,
+                characterNameHint,
+                characterDescriptionHint,
+                attachedCharacters,
+                directAnimateMode,
+                aspectRatio,
+                language,
+              }
+            );
+            activeBible = bibleRes.characterBible;
+            setCharacterBible(activeBible);
+          }
+
+          let charHits = 0;
+          for (let i = 0; i < sceneDrafts.length; i++) {
+            const current = sceneDrafts[i];
+            try {
+              const res = await postJson<{ characterMedia: CharacterSceneAsset }>(
+                '/api/agents/generate-character-scene',
+                {
+                  sceneTitle: current.title,
+                  exactVisualSubject: current.visual.exactVisualSubject || current.title,
+                  shotPrompt: current.visual.shotPrompt || '',
+                  narration: current.narration || '',
+                  colorGrade: current.visual.colorGrade || defaultColorGrade,
+                  aspectRatio,
+                  sceneIndex: i,
+                  characterBible: activeBible,
+                  attachedCharacters,
+                  directAnimateMode,
+                }
+              );
+              if (res.characterMedia) {
+                charHits += 1;
+                sceneDrafts[i] = {
+                  ...sceneDrafts[i],
+                  visual: {
+                    ...sceneDrafts[i].visual,
+                    characterMedia: { ...res.characterMedia, loading: false },
+                  },
+                };
+              }
+            } catch {
+              // Keep existing scene state if an individual scene fails
+            }
+            footageDone += 1;
+            setScenes([...sceneDrafts]);
+            updateStage('visual-assets', {
+              status: 'running',
+              detail: `Shot ${footageDone}/${sceneDrafts.length} consistent character scenes (${activeBible.name} · Seed #${activeBible.seed})…`,
+            });
+          }
+          updateStage('visual-assets', {
+            status: 'done',
+            durationMs: performance.now() - t4Footage,
+            detail: `Shot ${charHits}/${sceneDrafts.length} consistent character scenes with ${activeBible.name} (${activeBible.directorModelLabel}).`,
+          });
+        } else if (videoStyle === 'animated') {
           for (let i = 0; i < sceneDrafts.length; i += 2) {
             const batch = [animateOneScene(i)];
             if (i + 1 < sceneDrafts.length) {
@@ -916,7 +1091,262 @@ export default function App() {
     }
   };
 
-  // Full HD Video Render + Instagram-Ready MP4 Export (supports both Realistic HD Cinema and AI Animated Video)
+  // Generate character-consistent realistic scenes (NVIDIA Nemotron 3 Director + Kontext/PuLID + Wan 2.2)
+  const ensureCharacterBible = async (): Promise<CharacterBible | null> => {
+    try {
+      const res = await postJson<{ characterBible: CharacterBible }>(
+        '/api/agents/design-character-bible',
+        {
+          projectTitle: analysis?.projectTitle || 'FrameCast Film',
+          storySummary: analysis?.summary || rawText.slice(0, 800),
+          characterNameHint,
+          characterDescriptionHint,
+          attachedCharacters,
+          directAnimateMode,
+          aspectRatio,
+          language,
+        }
+      );
+      setCharacterBible(res.characterBible);
+      return res.characterBible;
+    } catch (err) {
+      setPipelineError(err instanceof Error ? err.message : 'Failed to design character bible.');
+      return null;
+    }
+  };
+
+  const generateCharacterScenesForList = async (
+    targetScenes: StoryboardScene[]
+  ): Promise<StoryboardScene[]> => {
+    if (targetScenes.length === 0) return targetScenes;
+    setIsGeneratingCharacters(true);
+    setCharacterProgressText('Designing locked Character Bible via NVIDIA Nemotron 3…');
+    const working: StoryboardScene[] = [...targetScenes];
+
+    try {
+      const activeBible = characterBible ?? (await ensureCharacterBible());
+      if (!activeBible) return targetScenes;
+
+      for (let i = 0; i < working.length; i++) {
+        const cur = working[i];
+        setCharacterProgressText(
+          `Shooting ${activeBible.name} (Seed #${activeBible.seed}) · Scene ${i + 1}/${working.length}…`
+        );
+        try {
+          const res = await postJson<{ characterMedia: CharacterSceneAsset }>(
+            '/api/agents/generate-character-scene',
+            {
+              sceneTitle: cur.title,
+              exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+              shotPrompt: cur.visual.shotPrompt || '',
+              narration: cur.narration || '',
+              colorGrade: cur.visual.colorGrade || defaultColorGrade,
+              aspectRatio,
+              sceneIndex: i,
+              characterBible: activeBible,
+              attachedCharacters,
+              directAnimateMode,
+            }
+          );
+          if (res.characterMedia) {
+            working[i] = {
+              ...working[i],
+              visual: {
+                ...working[i].visual,
+                characterMedia: { ...res.characterMedia, loading: false },
+              },
+            };
+            setScenes([...working]);
+          }
+        } catch {
+          // Keep existing scene state if an individual shot fails
+        }
+      }
+    } finally {
+      setIsGeneratingCharacters(false);
+      setCharacterProgressText(null);
+    }
+    return working;
+  };
+
+  const handleGenerateCharacterVideo = async () => {
+    if (scenes.length === 0 || isGeneratingCharacters) return;
+    setVideoStyle('character');
+    setExportError(null);
+    await generateCharacterScenesForList(scenes);
+  };
+
+  const handleRegenerateCharacterScene = async (sceneId: string) => {
+    const idx = scenes.findIndex((s) => s.id === sceneId);
+    if (idx < 0) return;
+    const target = scenes[idx];
+    setCharLoadingSceneId(sceneId);
+    try {
+      const activeBible = characterBible ?? (await ensureCharacterBible());
+      if (!activeBible) return;
+      const res = await postJson<{ characterMedia: CharacterSceneAsset }>(
+        '/api/agents/generate-character-scene',
+        {
+          sceneTitle: target.title,
+          exactVisualSubject: target.visual.exactVisualSubject || target.title,
+          shotPrompt: target.visual.shotPrompt || '',
+          narration: target.narration || '',
+          colorGrade: target.visual.colorGrade || defaultColorGrade,
+          aspectRatio,
+          sceneIndex: idx,
+          characterBible: activeBible,
+          attachedCharacters,
+          directAnimateMode,
+        }
+      );
+      if (res.characterMedia) {
+        setScenes((prev) =>
+          prev.map((s) =>
+            s.id === sceneId
+              ? {
+                  ...s,
+                  visual: {
+                    ...s.visual,
+                    characterMedia: { ...res.characterMedia, loading: false },
+                  },
+                }
+              : s
+          )
+        );
+        setVideoStyle('character');
+      }
+    } catch {
+      // Keep current shot if request fails
+    } finally {
+      setCharLoadingSceneId(null);
+    }
+  };
+
+  // Realistic Human AI Actors casting & per-scene generation (Free FLUX.1-schnell + LTX-Video Distilled)
+  const ensureHumanActorCastBible = async (): Promise<HumanActorCastBible | null> => {
+    try {
+      const res = await postJson<{ castBible: HumanActorCastBible }>(
+        '/api/agents/cast-human-actors',
+        {
+          projectTitle: analysis?.projectTitle || 'FrameCast Film',
+          storySummary: analysis?.summary || rawText.slice(0, 800),
+          tone,
+          language,
+          castingStyleHint,
+        }
+      );
+      setHumanActorCastBible(res.castBible);
+      return res.castBible;
+    } catch (err) {
+      setPipelineError(err instanceof Error ? err.message : 'Failed to cast realistic human actors.');
+      return null;
+    }
+  };
+
+  const generateHumanActorScenesForList = async (
+    targetScenes: StoryboardScene[]
+  ): Promise<StoryboardScene[]> => {
+    if (targetScenes.length === 0) return targetScenes;
+    setIsGeneratingHumanActors(true);
+    setHumanActorsProgressText('Casting believable human actors for your story…');
+    const working: StoryboardScene[] = [...targetScenes];
+
+    try {
+      const activeCast = humanActorCastBible ?? (await ensureHumanActorCastBible());
+      if (!activeCast) return targetScenes;
+
+      for (let i = 0; i < working.length; i++) {
+        const cur = working[i];
+        setHumanActorsProgressText(
+          `Filming scene ${i + 1}/${working.length} (FLUX.1-schnell + LTX-Video AI)…`
+        );
+        try {
+          const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
+            '/api/agents/generate-human-actor-scene',
+            {
+              sceneTitle: cur.title,
+              exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+              shotPrompt: cur.visual.shotPrompt || '',
+              narration: cur.narration || '',
+              colorGrade: cur.visual.colorGrade || defaultColorGrade,
+              aspectRatio,
+              sceneIndex: i,
+              castBible: activeCast,
+            }
+          );
+          if (res.humanActorMedia) {
+            working[i] = {
+              ...working[i],
+              visual: {
+                ...working[i].visual,
+                humanActorMedia: { ...res.humanActorMedia, loading: false },
+              },
+            };
+            setScenes([...working]);
+          }
+        } catch {
+          // Keep existing scene state if an individual shot fails
+        }
+      }
+    } finally {
+      setIsGeneratingHumanActors(false);
+      setHumanActorsProgressText(null);
+    }
+    return working;
+  };
+
+  const handleGenerateHumanActorVideo = async () => {
+    if (scenes.length === 0 || isGeneratingHumanActors) return;
+    setVideoStyle('human-actors');
+    setExportError(null);
+    await generateHumanActorScenesForList(scenes);
+  };
+
+  const handleRegenerateHumanActorScene = async (sceneId: string) => {
+    const idx = scenes.findIndex((s) => s.id === sceneId);
+    if (idx < 0) return;
+    const target = scenes[idx];
+    setHumanActorLoadingSceneId(sceneId);
+    try {
+      const activeCast = humanActorCastBible ?? (await ensureHumanActorCastBible());
+      if (!activeCast) return;
+      const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
+        '/api/agents/generate-human-actor-scene',
+        {
+          sceneTitle: target.title,
+          exactVisualSubject: target.visual.exactVisualSubject || target.title,
+          shotPrompt: target.visual.shotPrompt || '',
+          narration: target.narration || '',
+          colorGrade: target.visual.colorGrade || defaultColorGrade,
+          aspectRatio,
+          sceneIndex: idx,
+          castBible: activeCast,
+        }
+      );
+      if (res.humanActorMedia) {
+        setScenes((prev) =>
+          prev.map((s) =>
+            s.id === sceneId
+              ? {
+                  ...s,
+                  visual: {
+                    ...s.visual,
+                    humanActorMedia: { ...res.humanActorMedia, loading: false },
+                  },
+                }
+              : s
+          )
+        );
+        setVideoStyle('human-actors');
+      }
+    } catch {
+      // Keep current shot if request fails
+    } finally {
+      setHumanActorLoadingSceneId(null);
+    }
+  };
+
+  // Full HD Video Render + Instagram-Ready MP4 Export (Realistic HD Cinema, 3D AI Animated, or Consistent Character Video)
   const handleRenderFinalVideo = async (
     overrideStyle?: VideoOutputStyle,
     scenesOverride?: StoryboardScene[]
@@ -929,7 +1359,12 @@ export default function App() {
     jumpToSection('export');
 
     let scenesToExport = baseScenes;
-    if (chosenStyle === 'animated') {
+    if (chosenStyle === 'character') {
+      const missingChar = baseScenes.some((s) => !isCharacterSceneReady(s.visual.characterMedia));
+      if (missingChar) {
+        scenesToExport = await generateCharacterScenesForList(baseScenes);
+      }
+    } else if (chosenStyle === 'animated') {
       const missingAnim = baseScenes.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia));
       if (missingAnim) {
         scenesToExport = await generateAnimatedScenesForList(baseScenes);
@@ -1038,15 +1473,19 @@ export default function App() {
       targetScope === 'footage-continuity' ||
       (targetScope === 'all' &&
         (attentionIds.has('footage-continuity') ||
-          (videoStyle === 'realistic'
-            ? working.some(
-                (s) =>
-                  !s.visual.bRollMedia ||
-                  (s.visual.bRollMedia.mediaKind === 'procedural' &&
-                    !s.visual.bRollMedia.imageUrl &&
-                    !s.visual.bRollMedia.videoUrl)
-              )
-            : working.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia)))));
+          (videoStyle === 'human-actors'
+            ? working.some((s) => !isHumanActorSceneReady(s.visual.humanActorMedia))
+            : videoStyle === 'character'
+              ? working.some((s) => !isCharacterSceneReady(s.visual.characterMedia))
+              : videoStyle === 'realistic'
+                ? working.some(
+                    (s) =>
+                      !s.visual.bRollMedia ||
+                      (s.visual.bRollMedia.mediaKind === 'procedural' &&
+                        !s.visual.bRollMedia.imageUrl &&
+                        !s.visual.bRollMedia.videoUrl)
+                  )
+                : working.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia)))));
 
     const shouldFixNarration =
       targetScope === 'narration' ||
@@ -1061,7 +1500,15 @@ export default function App() {
     try {
       // 1. Fix Visuals / Replace Procedural Placeholders
       if (shouldFixVisuals) {
-        if (videoStyle === 'animated') {
+        if (videoStyle === 'human-actors') {
+          setQualityFixProgress('Filming realistic human AI actor scenes with FLUX.1 + LTX-Video…');
+          const updated = await generateHumanActorScenesForList(working);
+          for (let i = 0; i < updated.length; i++) working[i] = updated[i];
+        } else if (videoStyle === 'character') {
+          setQualityFixProgress('Shooting consistent character scenes with Nemotron 3…');
+          const updated = await generateCharacterScenesForList(working);
+          for (let i = 0; i < updated.length; i++) working[i] = updated[i];
+        } else if (videoStyle === 'animated') {
           setQualityFixProgress(`Generating realistic 3D animated visuals for ${working.length} scenes…`);
           for (let i = 0; i < working.length; i++) {
             const cur = working[i];
@@ -1366,6 +1813,23 @@ export default function App() {
                 onSceneCountChange={setSceneCount}
                 tone={tone}
                 onToneChange={setTone}
+                characterNameHint={characterNameHint}
+                onCharacterNameHintChange={setCharacterNameHint}
+                characterDescriptionHint={characterDescriptionHint}
+                onCharacterDescriptionHintChange={setCharacterDescriptionHint}
+                attachedCharacters={attachedCharacters}
+                onAttachedCharactersChange={(chars) => {
+                  setAttachedCharacters(chars);
+                  // Reset stale characterBible when user swaps cast portraits
+                  setCharacterBible(null);
+                }}
+                directAnimateMode={directAnimateMode}
+                onDirectAnimateModeChange={setDirectAnimateMode}
+                characterBible={characterBible}
+                humanActorCastBible={humanActorCastBible}
+                castingStyleHint={castingStyleHint}
+                onCastingStyleHintChange={setCastingStyleHint}
+                nemotronDirectorLabel={nemotronDirectorLabel}
                 isPipelineRunning={isPipelineRunning}
                 onRunPipeline={handleRunPipeline}
               />
@@ -1386,6 +1850,12 @@ export default function App() {
                 onVideoStyleChange={setVideoStyle}
                 isGeneratingAnimation={isGeneratingAnimation}
                 onGenerateAnimatedVideo={handleGenerateAnimatedVideo}
+                isGeneratingCharacters={isGeneratingCharacters}
+                onGenerateCharacterVideo={handleGenerateCharacterVideo}
+                characterBible={characterBible}
+                isGeneratingHumanActors={isGeneratingHumanActors}
+                onGenerateHumanActorVideo={handleGenerateHumanActorVideo}
+                humanActorCastBible={humanActorCastBible}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
               />
@@ -1487,10 +1957,14 @@ export default function App() {
             videoStyle={videoStyle}
             bRollLoadingSceneId={bRollLoadingSceneId}
             animLoadingSceneId={animLoadingSceneId}
+            charLoadingSceneId={charLoadingSceneId}
+            humanActorLoadingSceneId={humanActorLoadingSceneId}
             onUpdateScene={handleUpdateScene}
             onRegenerateSceneVoice={(sceneId) => handleRegenerateSceneVoice(sceneId)}
             onRegenerateSceneBRoll={handleRegenerateSceneBRoll}
             onRegenerateSceneAnimation={handleRegenerateSceneAnimation}
+            onRegenerateCharacterScene={handleRegenerateCharacterScene}
+            onRegenerateHumanActorScene={handleRegenerateHumanActorScene}
             onPreviewSceneInStudio={(index) => {
               setActiveSceneIndex(index);
               jumpToSection('studio');
@@ -1513,6 +1987,14 @@ export default function App() {
             isGeneratingAnimation={isGeneratingAnimation}
             animationProgressText={animationProgressText}
             onGenerateAnimatedVideo={handleGenerateAnimatedVideo}
+            characterBible={characterBible}
+            isGeneratingCharacters={isGeneratingCharacters}
+            characterProgressText={characterProgressText}
+            onGenerateCharacterVideo={handleGenerateCharacterVideo}
+            humanActorCastBible={humanActorCastBible}
+            isGeneratingHumanActors={isGeneratingHumanActors}
+            humanActorsProgressText={humanActorsProgressText}
+            onGenerateHumanActorVideo={handleGenerateHumanActorVideo}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
             isApplyingQualityFixes={isApplyingQualityFixes}

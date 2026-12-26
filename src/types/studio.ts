@@ -1,6 +1,6 @@
 export type WorkspaceTab = 'studio' | 'pipeline' | 'storyboard' | 'export';
 
-export type VideoOutputStyle = 'realistic' | 'animated';
+export type VideoOutputStyle = 'realistic' | 'animated' | 'character' | 'human-actors';
 
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
 
@@ -235,6 +235,188 @@ export function isAnimatedSceneReady(anim?: AnimatedSceneAsset): boolean {
   );
 }
 
+export interface CharacterFaceCrop {
+  cx: number;
+  cy: number;
+  size: number;
+}
+
+export interface Character3DAppearance {
+  skinToneHex: string;
+  hairColorHex: string;
+  hairStyleType: 'short-cropped' | 'wavy-medium' | 'long' | 'bun-updo' | 'bald';
+  hasBeard: boolean;
+  beardColorHex?: string;
+  hasGlasses: boolean;
+  outfitColorHex: string;
+  secondaryOutfitHex: string;
+  outfitStyle: 'suit' | 'casual' | 'traditional' | 'sporty' | 'jacket';
+  bodyBuild: 'slim' | 'average' | 'broad';
+  faceCrop: CharacterFaceCrop;
+}
+
+export type CharacterStoryAction =
+  | 'walk-and-talk'
+  | 'present-explain'
+  | 'wave-greet'
+  | 'hero-stride'
+  | 'point-reveal'
+  | 'thoughtful-nod'
+  | 'celebrate'
+  | 'dialogue-two-shot';
+
+export type CharacterCameraShot =
+  | 'medium-hero'
+  | 'close-up-dialogue'
+  | 'full-body-walk'
+  | 'orbit-showcase'
+  | 'two-shot';
+
+export interface AttachedCharacterRef {
+  id: string;
+  name: string;
+  role: string;
+  imageDataUrl: string;
+}
+
+export interface CharacterBible {
+  name: string;
+  role: string;
+  ageRange: string;
+  appearanceSummary: string;
+  facialFeatures: string;
+  hairStyle: string;
+  wardrobeLock: string;
+  voiceToneHint?: string;
+  seed: number;
+  basePortraitPrompt: string;
+  continuityRules: string[];
+  masterPortraitUrl?: string;
+  portraitProvider?: string;
+  directorModelLabel: string;
+  userUploadedReference?: boolean;
+  directAnimateMode?: boolean;
+  appearance3d?: Character3DAppearance;
+  attachedCharacters?: {
+    id: string;
+    name: string;
+    role: string;
+    portraitUrl: string;
+    appearance3d?: Character3DAppearance;
+  }[];
+}
+
+export type CharacterRenderMode =
+  | 'threejs-3d-character'
+  | 'kontext-wan-video'
+  | 'pulid-wan-video'
+  | 'wan22-i2v-video'
+  | 'wan21-i2v-video'
+  | 'ltx-i2v-video'
+  | 'wan-flf-video'
+  | 'motion-video-local'
+  | 'kontext-depth-3d'
+  | 'pulid-depth-3d'
+  | 'seed-flux-depth-3d'
+  | 'reference-depth-3d';
+
+export type CharacterFraming =
+  | 'close-up'
+  | 'medium-shot'
+  | 'over-shoulder'
+  | 'wide-establishing'
+  | 'two-shot';
+
+export interface CharacterSceneAsset {
+  renderMode: CharacterRenderMode;
+  videoUrl?: string;
+  keyframeUrl?: string;
+  secondaryFaceUrl?: string;
+  framing: CharacterFraming;
+  seed: number;
+  kontextPrompt?: string;
+  wanMotionPrompt?: string;
+  directorNote: string;
+  directorModelLabel: string;
+  engineLabel: string;
+  identitySource: string;
+  characterName?: string;
+  characterRole?: string;
+  usedAttachedPortrait?: boolean;
+  isRealAiVideo?: boolean;
+  videoStatusNote?: string;
+  storyAction?: CharacterStoryAction;
+  cameraShot?: CharacterCameraShot;
+  expression?: 'confident' | 'warm-smile' | 'serious' | 'excited' | 'thoughtful';
+  appearance3d?: Character3DAppearance;
+  secondaryAppearance3d?: Character3DAppearance;
+  three3dSpec?: Three3DSceneSpec;
+  loading?: boolean;
+}
+
+export function isCharacterSceneReady(asset?: CharacterSceneAsset): boolean {
+  return Boolean(
+    asset &&
+      !asset.loading &&
+      (asset.renderMode === 'threejs-3d-character' || asset.videoUrl || asset.keyframeUrl)
+  );
+}
+
+export interface HumanActorProfile {
+  id: string;
+  name: string;
+  role: string;
+  ageRange: string;
+  ethnicityAndLook: string;
+  hairAndStyle: string;
+  wardrobe: string;
+  expressionStyle: string;
+  voiceHint?: string;
+  seed: number;
+}
+
+export interface HumanActorCastBible {
+  projectTitle: string;
+  castingStyle: string;
+  seed: number;
+  actors: HumanActorProfile[];
+  continuityRules: string[];
+  directorModelLabel: string;
+}
+
+export type HumanActorRenderMode =
+  | 'ltx-i2v-video'
+  | 'ltx-t2v-video'
+  | 'wan22-i2v-video'
+  | 'flux-cinema-2shot';
+
+export interface HumanActorSceneAsset {
+  renderMode: HumanActorRenderMode;
+  videoUrl?: string;
+  keyframeUrl?: string;
+  secondaryKeyframeUrl?: string;
+  actorNames: string[];
+  framing: CharacterFraming;
+  cameraMovement: string;
+  cinemaPrompt: string;
+  motionPrompt: string;
+  seed: number;
+  engineLabel: string;
+  directorNote: string;
+  directorModelLabel: string;
+  isRealAiVideo: boolean;
+  videoStatusNote?: string;
+  loading?: boolean;
+}
+
+export function isHumanActorSceneReady(asset?: HumanActorSceneAsset): boolean {
+  return Boolean(
+    asset &&
+      !asset.loading &&
+      (asset.videoUrl || asset.keyframeUrl)
+  );
+}
+
 export interface SceneVisualAsset {
   overlayStyle: CinemaOverlayStyle;
   colorGrade: CinemaColorGrade;
@@ -254,6 +436,8 @@ export interface SceneVisualAsset {
   bRollTheme: BRollTheme;
   bRollMedia?: BRollMediaAsset;
   animatedMedia?: AnimatedSceneAsset;
+  characterMedia?: CharacterSceneAsset;
+  humanActorMedia?: HumanActorSceneAsset;
 }
 
 export interface StoryboardScene {
