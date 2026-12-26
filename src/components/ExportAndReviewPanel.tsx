@@ -541,13 +541,22 @@ export function ExportAndReviewPanel({
           </div>
 
           {humanActorCastBible && humanActorCastBible.actors.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2">
+            <div className="flex flex-wrap gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2">
               {humanActorCastBible.actors.map((actor) => (
                 <span
                   key={actor.id}
-                  className="text-[11px] text-slate-800 bg-white border border-slate-200 rounded px-2 py-0.5"
+                  className="inline-flex items-center gap-1.5 text-[11px] text-slate-800 bg-white border border-slate-200 rounded px-2 py-1"
                 >
-                  {actor.name} · {actor.ageRange}
+                  {actor.referencePortraitUrl && (
+                    <img
+                      src={actor.referencePortraitUrl}
+                      alt={actor.name}
+                      className="w-5 h-5 rounded-full object-cover border border-slate-200"
+                    />
+                  )}
+                  <span>
+                    {actor.name} · {actor.role}
+                  </span>
                 </span>
               ))}
             </div>
@@ -562,7 +571,7 @@ export function ExportAndReviewPanel({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <span className="text-[11px] text-slate-500">
-              FLUX.1-schnell + LTX-Video (Free)
+              Script Continuity Cast · Face-Locked Free AI
             </span>
 
             <div className="flex flex-wrap items-center gap-2">

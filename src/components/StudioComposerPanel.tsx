@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Clapperboard, Film, FileText, Globe, Layers, Lock, Play, Upload, UserCheck, Volume2, X } from 'lucide-react';
+import { Clapperboard, Film, FileText, Globe, Layers, Lock, Play, RefreshCw, Upload, UserCheck, Volume2, X } from 'lucide-react';
 import {
   COLOR_GRADE_OPTIONS,
   OVERLAY_STYLE_OPTIONS,
@@ -63,6 +63,8 @@ interface StudioComposerPanelProps {
   humanActorCastBible: HumanActorCastBible | null;
   castingStyleHint: string;
   onCastingStyleHintChange: (hint: string) => void;
+  isGeneratingHumanActors: boolean;
+  onRecastHumanActors: () => void;
   nemotronDirectorLabel: string;
   isPipelineRunning: boolean;
   onRunPipeline: () => void;
@@ -109,6 +111,8 @@ export function StudioComposerPanel({
   humanActorCastBible,
   castingStyleHint,
   onCastingStyleHintChange,
+  isGeneratingHumanActors,
+  onRecastHumanActors,
   nemotronDirectorLabel,
   isPipelineRunning,
   onRunPipeline,
@@ -117,6 +121,8 @@ export function StudioComposerPanel({
   const charRefInputRef = useRef<HTMLInputElement>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [charUploadError, setCharUploadError] = useState<string | null>(null);
+  const [showContinuityScript, setShowContinuityScript] = useState(false);
+  const [copiedContinuityScript, setCopiedContinuityScript] = useState(false);
 
   const handleDocUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -261,40 +267,104 @@ export function StudioComposerPanel({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
                   <Clapperboard className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span>AI Live-Action Cast & Video (100% Free)</span>
+                  <span>Auto-Cast Script Characters · Consistent</span>
                 </div>
                 <span className="text-[10px] font-mono text-blue-700 bg-white border border-blue-200 px-1.5 py-0.5 rounded truncate max-w-[180px]">
-                  FLUX.1 + LTX-Video
+                  Zero Uploads Needed
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 leading-snug">
-                Automatically casts believable, real-looking human actors matching your story, language, and setting—then generates photorealistic 35mm actor frames and real 30fps AI-animated video clips with zero stock footage.
+                Automatically writes a Character Continuity Script from your story, casts & locks a unique realistic portrait for every character (no photos to upload), and keeps each character consistent in every scene.
               </p>
               <input
                 type="text"
                 value={castingStyleHint}
                 onChange={(e) => onCastingStyleHintChange(e.target.value)}
-                placeholder="Optional casting note (e.g. young Indian doctors, warm documentary look)"
+                placeholder="Optional style note (e.g. young Indian doctors, warm documentary look)"
                 className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
               />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRecastHumanActors}
+                  disabled={isPipelineRunning || isGeneratingHumanActors}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 disabled:opacity-50 rounded-md transition-colors"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isGeneratingHumanActors ? 'animate-spin' : ''}`} />
+                  <span>{humanActorCastBible ? 'Rebuild Script & Cast' : 'Generate Cast & Script'}</span>
+                </button>
+                {humanActorCastBible?.continuityScriptText && (
+                  <button
+                    type="button"
+                    onClick={() => setShowContinuityScript((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors"
+                  >
+                    <FileText className="w-3 h-3" />
+                    <span>{showContinuityScript ? 'Hide Script' : 'View Continuity Script'}</span>
+                  </button>
+                )}
+              </div>
               {humanActorCastBible && humanActorCastBible.actors.length > 0 && (
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-[10px] font-mono text-slate-500">
-                    Locked Cast · {humanActorCastBible.castingStyle}
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-500">
+                    <span>Locked Cast · {humanActorCastBible.castingStyle}</span>
+                    <span className="inline-flex items-center gap-1 text-emerald-700">
+                      <Lock className="w-2.5 h-2.5" />
+                      {humanActorCastBible.actors.filter((a) => Boolean(a.referencePortraitUrl)).length}/
+                      {humanActorCastBible.actors.length} Locked
+                    </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {humanActorCastBible.actors.map((actor) => (
+                    {humanActorCastBible.actors.map((actor, idx) => (
                       <div
                         key={actor.id}
-                        className="bg-white border border-slate-200 rounded-md px-2.5 py-1.5"
+                        className="flex items-center gap-2 bg-white border border-slate-200 rounded-md px-2 py-1.5"
                       >
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {actor.name} · {actor.ageRange}
+                        {actor.referencePortraitUrl ? (
+                          <img
+                            src={actor.referencePortraitUrl}
+                            alt={actor.name}
+                            className="w-9 h-9 rounded-md object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-md bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-semibold text-slate-500 shrink-0">
+                            C{idx + 1}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 truncate">
+                            {actor.name} · {actor.ageRange}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {actor.role}
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate">{actor.role}</div>
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+              {showContinuityScript && humanActorCastBible?.continuityScriptText && (
+                <div className="bg-white border border-slate-200 rounded-md p-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-mono font-semibold text-slate-600">
+                      Character Continuity Script
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(humanActorCastBible.continuityScriptText || '');
+                        setCopiedContinuityScript(true);
+                        setTimeout(() => setCopiedContinuityScript(false), 1800);
+                      }}
+                      className="text-[10px] font-medium text-blue-700 hover:underline"
+                    >
+                      {copiedContinuityScript ? 'Copied' : 'Copy Script'}
+                    </button>
+                  </div>
+                  <pre className="text-[10px] leading-relaxed text-slate-700 font-mono whitespace-pre-wrap max-h-48 overflow-y-auto">
+                    {humanActorCastBible.continuityScriptText}
+                  </pre>
                 </div>
               )}
             </div>

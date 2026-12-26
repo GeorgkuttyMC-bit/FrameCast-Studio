@@ -2709,7 +2709,8 @@ Return strict JSON with:
     prompt: string,
     width: number,
     height: number,
-    seed: number
+    seed: number,
+    retryOnRateLimit = false
   ): Promise<{ url: string; buffer: Buffer; mimeType: string; provider: string } | null> => {
     const fluxSpaces = [
       'black-forest-labs-flux-1-schnell.hf.space',
@@ -2753,26 +2754,36 @@ Return strict JSON with:
       }
     }
 
-    try {
-      const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 420))}?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true`;
-      const pollRes = await fetch(pollUrl, {
-        headers: { Accept: 'image/*' },
-        signal: AbortSignal.timeout(9000),
-      });
-      const ct = (pollRes.headers.get('content-type') || '').toLowerCase();
-      if (pollRes.ok && ct.startsWith('image/')) {
-        const buf = Buffer.from(await pollRes.arrayBuffer());
-        if (buf.byteLength > 2048) {
-          return {
-            url: pollUrl,
-            buffer: buf,
-            mimeType: ct.split(';')[0],
-            provider: 'Pollinations FLUX (Seed-Locked)',
-          };
+    const attempts = retryOnRateLimit ? 3 : 1;
+    const pollUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 420))}?width=${width}&height=${height}&seed=${seed}&model=flux&nologo=true`;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      try {
+        const pollRes = await fetch(pollUrl, {
+          headers: { Accept: 'image/*' },
+          signal: AbortSignal.timeout(12000),
+        });
+        const ct = (pollRes.headers.get('content-type') || '').toLowerCase();
+        if (pollRes.ok && ct.startsWith('image/')) {
+          const buf = Buffer.from(await pollRes.arrayBuffer());
+          if (buf.byteLength > 2048) {
+            return {
+              url: pollUrl,
+              buffer: buf,
+              mimeType: ct.split(';')[0],
+              provider: 'Pollinations FLUX (Seed-Locked)',
+            };
+          }
+        }
+        if ((pollRes.status === 402 || pollRes.status === 429) && attempt + 1 < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 3500 : 5500));
+          continue;
+        }
+      } catch {
+        if (attempt + 1 < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 2500));
+          continue;
         }
       }
-    } catch {
-      // Caller handles graceful fallback
     }
     return null;
   };
@@ -4023,6 +4034,162 @@ Return strict JSON with:
     return { errorNote: res.errorHint || 'LTX-Video T2V returned no video' };
   };
 
+  // Free InsightFace face-swap on cpu-basic (zero ZeroGPU quota, zero HF_TOKEN required)
+  const swapFaceWithFreeInsightFace = async (
+    srcFaceBuf: Buffer,
+    srcFaceMime: string,
+    destSceneBuf: Buffer,
+    destSceneMime: string
+  ): Promise<{ buffer: Buffer; mimeType: string; proxyUrl: string } | null> => {
+    const swapHost = 'tonyassi-face-swap.hf.space';
+    try {
+      const [srcPath, dstPath] = await Promise.all([
+        uploadFileToGradioSpace(swapHost, srcFaceBuf, srcFaceMime || 'image/jpeg', 'actor_face'),
+        uploadFileToGradioSpace(swapHost, destSceneBuf, destSceneMime || 'image/jpeg', 'scene_frame'),
+      ]);
+      if (!srcPath || !dstPath) return null;
+      const srcFd = buildGradioFileData(
+        swapHost,
+        srcPath,
+        srcFaceMime || 'image/jpeg',
+        srcFaceBuf.byteLength,
+        'actor_face'
+      );
+      const dstFd = buildGradioFileData(
+        swapHost,
+        dstPath,
+        destSceneMime || 'image/jpeg',
+        destSceneBuf.byteLength,
+        'scene_frame'
+      );
+      const swapRes = await callPublicGradioSpaceWithStatus(
+        swapHost,
+        'swap_faces',
+        [srcFd, dstFd],
+        32000
+      );
+      const first = swapRes.data?.[0] as { url?: string } | undefined;
+      const rawUrl = first?.url;
+      if (typeof rawUrl === 'string' && rawUrl.startsWith('https://')) {
+        const downloaded = await fetchValidatedImageBuffer(rawUrl);
+        if (downloaded) {
+          return {
+            buffer: downloaded.buffer,
+            mimeType: downloaded.mimeType,
+            proxyUrl: downloaded.canonicalProxyUrl,
+          };
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Try free identity-preserving generators (FLUX.1-Kontext-Dev -> PuLID-FLUX) using locked reference portrait
+  const tryFreeIdentityEditImage = async (opts: {
+    refBuf: Buffer;
+    refMime: string;
+    kontextEditPrompt: string;
+    fullPrompt: string;
+    width: number;
+    height: number;
+    seed: number;
+  }): Promise<{ buffer: Buffer; mimeType: string; proxyUrl: string; engineLabel: string } | null> => {
+    const kontextHost = 'black-forest-labs-flux-1-kontext-dev.hf.space';
+    try {
+      const uploadedPath = await uploadFileToGradioSpace(
+        kontextHost,
+        opts.refBuf,
+        opts.refMime || 'image/jpeg',
+        'human_actor_ref'
+      );
+      if (uploadedPath) {
+        const kontextFd = buildGradioFileData(
+          kontextHost,
+          uploadedPath,
+          opts.refMime || 'image/jpeg',
+          opts.refBuf.byteLength,
+          'human_actor_ref'
+        );
+        const result = await callPublicGradioSpace(
+          kontextHost,
+          'infer',
+          [kontextFd, opts.kontextEditPrompt, opts.seed, false, 2.5, 20],
+          20000
+        );
+        const outItem = result?.[0] as { url?: string } | undefined;
+        if (typeof outItem?.url === 'string' && outItem.url.startsWith('https://')) {
+          const downloaded = await fetchValidatedImageBuffer(outItem.url);
+          if (downloaded) {
+            return {
+              buffer: downloaded.buffer,
+              mimeType: downloaded.mimeType,
+              proxyUrl: downloaded.canonicalProxyUrl,
+              engineLabel: 'FLUX.1-Kontext Identity Lock',
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to PuLID-FLUX
+    }
+
+    const pulidHost = 'yanze-pulid-flux.hf.space';
+    try {
+      const uploadedPath = await uploadFileToGradioSpace(
+        pulidHost,
+        opts.refBuf,
+        opts.refMime || 'image/jpeg',
+        'human_actor_id'
+      );
+      if (uploadedPath) {
+        const pulidFd = buildGradioFileData(
+          pulidHost,
+          uploadedPath,
+          opts.refMime || 'image/jpeg',
+          opts.refBuf.byteLength,
+          'human_actor_id'
+        );
+        const result = await callPublicGradioSpace(
+          pulidHost,
+          'generate_image',
+          [
+            opts.fullPrompt,
+            pulidFd,
+            1,
+            4,
+            String(opts.seed),
+            1,
+            opts.width,
+            opts.height,
+            18,
+            0.95,
+            'bad quality, worst quality, text, signature, watermark, extra limbs, distorted face, cartoon, anime',
+            1,
+            512,
+          ],
+          20000
+        );
+        const outItem = result?.[0] as { url?: string } | undefined;
+        if (typeof outItem?.url === 'string' && outItem.url.startsWith('https://')) {
+          const downloaded = await fetchValidatedImageBuffer(outItem.url);
+          if (downloaded) {
+            return {
+              buffer: downloaded.buffer,
+              mimeType: downloaded.mimeType,
+              proxyUrl: downloaded.canonicalProxyUrl,
+              engineLabel: 'PuLID-FLUX Face ID Lock',
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall through to FLUX + InsightFace swap
+    }
+    return null;
+  };
+
   router.post('/agents/cast-human-actors', async (req: Request, res: Response) => {
     try {
       const {
@@ -4031,6 +4198,7 @@ Return strict JSON with:
         tone = 'cinematic documentary',
         language = 'en',
         castingStyleHint = '',
+        scenes: inputScenes = [],
         seedHint,
       }: {
         projectTitle?: string;
@@ -4038,6 +4206,11 @@ Return strict JSON with:
         tone?: string;
         language?: string;
         castingStyleHint?: string;
+        scenes?: Array<{
+          title?: string;
+          narration?: string;
+          exactVisualSubject?: string;
+        }>;
         seedHint?: number;
       } = req.body ?? {};
 
@@ -4048,19 +4221,36 @@ Return strict JSON with:
           ? Math.floor(seedHint % 999999)
           : Math.floor(100000 + crypto.randomInt(899999));
 
-      const castPrompt = `You are a veteran film casting director casting photorealistic real human actors for an AI-generated live-action video.
+      const safeScenes = Array.isArray(inputScenes) ? inputScenes.slice(0, 12) : [];
+      const sceneDigest = safeScenes.length
+        ? safeScenes
+            .map(
+              (s, i) =>
+                `Scene ${i + 1}: ${String(s?.title || '').slice(0, 90)} | Visual: ${String(s?.exactVisualSubject || '').slice(0, 120)} | Narration: ${String(s?.narration || '').slice(0, 180)}`
+            )
+            .join('\n')
+        : 'No pre-split scenes provided yet; design a cohesive cast for the story summary.';
+
+      const castPrompt = `You are a veteran film casting director & script supervisor. Build a STRICT Character Continuity Cast & Scene Assignment Script from this story (NO uploaded photos — every character is generated automatically and must look identical every time they appear in the full video).
+
 Project title: ${String(projectTitle).slice(0, 140)}
 Story summary: ${String(storySummary).slice(0, 1000)}
 Tone: ${String(tone).slice(0, 80)}
-Target audience language/culture: ${langMeta.name}
-Optional casting note: ${String(castingStyleHint).slice(0, 220) || 'Natural, authentic, relatable real-world actors.'}
+Language / cultural context: ${langMeta.name}
+Optional style note: ${String(castingStyleHint).slice(0, 220) || 'Natural, authentic, believable real-world live-action characters.'}
 
-Cast 2 or 3 realistic, believable human actors who fit the story authentically (match cultural context naturally — e.g. South Asian actors for Malayalam/Indian stories, European actors for German stories, diverse natural actors for global English stories). Describe real skin textures, natural hair, realistic everyday/cinematic wardrobe, and distinct visual silhouettes. Never describe cartoons, anime, or 3D CGI.
+Scenes in script:
+${sceneDigest}
+
+Tasks:
+1. Cast 2 or 3 distinct realistic human characters who match the script authentically (match cultural context naturally — e.g. South Asian actors for Malayalam/Indian stories, European actors for German stories, diverse natural actors for global English stories). Use role-based character ids: "actor-1", "actor-2", "actor-3".
+2. Give EACH character a unique, unmistakable look and a concise verbatim lockedIdentityTag (16-24 words specifying exact age, ethnicity, face shape, skin tone, hair style/color, and exact signature wardrobe color/garment so every scene repeats the identical appearance). Never describe cartoons, anime, or 3D CGI.
+3. Produce sceneAssignments assigning EVERY scene above (by 0-based sceneIndex) to the exact character(s) who appear in that scene: primaryActorId (the main visible character), actorIds (array of 1 or 2 ids), location, continuityBeat (1 short line explaining action/emotion), and shotFraming ("close-up" | "medium-shot" | "two-shot" | "wide-establishing"). Keep every character strictly consistent in wardrobe, age, and face across the entire video.
 Return strict JSON.`;
 
       const directorRes = await callNemotron3JsonDirector({
         systemInstruction:
-          'You are a Hollywood casting director creating a locked live-action cast sheet so every AI-generated scene keeps realistic human actors consistent. Output valid JSON only.',
+          'You are a Hollywood casting director & script continuity supervisor creating a locked character bible and scene-by-scene character assignment script for realistic live-action AI video. Output valid JSON only.',
         userPrompt: castPrompt,
         geminiFallbackSchema: {
           type: Type.OBJECT,
@@ -4072,6 +4262,7 @@ Return strict JSON.`;
               items: {
                 type: Type.OBJECT,
                 properties: {
+                  id: { type: Type.STRING },
                   name: { type: Type.STRING },
                   role: { type: Type.STRING },
                   ageRange: { type: Type.STRING },
@@ -4079,6 +4270,7 @@ Return strict JSON.`;
                   hairAndStyle: { type: Type.STRING },
                   wardrobe: { type: Type.STRING },
                   expressionStyle: { type: Type.STRING },
+                  lockedIdentityTag: { type: Type.STRING },
                   voiceHint: { type: Type.STRING },
                 },
                 required: [
@@ -4089,7 +4281,26 @@ Return strict JSON.`;
                   'hairAndStyle',
                   'wardrobe',
                   'expressionStyle',
+                  'lockedIdentityTag',
                 ],
+              },
+            },
+            sceneAssignments: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sceneIndex: { type: Type.NUMBER },
+                  primaryActorId: { type: Type.STRING },
+                  actorIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  location: { type: Type.STRING },
+                  continuityBeat: { type: Type.STRING },
+                  shotFraming: {
+                    type: Type.STRING,
+                    enum: ['close-up', 'medium-shot', 'two-shot', 'wide-establishing'],
+                  },
+                },
+                required: ['sceneIndex', 'primaryActorId', 'actorIds', 'location', 'continuityBeat', 'shotFraming'],
               },
             },
           },
@@ -4101,6 +4312,7 @@ Return strict JSON.`;
         castingStyle?: string;
         continuityRules?: string[];
         actors?: Array<{
+          id?: string;
           name?: string;
           role?: string;
           ageRange?: string;
@@ -4108,7 +4320,16 @@ Return strict JSON.`;
           hairAndStyle?: string;
           wardrobe?: string;
           expressionStyle?: string;
+          lockedIdentityTag?: string;
           voiceHint?: string;
+        }>;
+        sceneAssignments?: Array<{
+          sceneIndex?: number;
+          primaryActorId?: string;
+          actorIds?: string[];
+          location?: string;
+          continuityBeat?: string;
+          shotFraming?: string;
         }>;
       };
 
@@ -4117,22 +4338,28 @@ Return strict JSON.`;
         : [
             {
               name: langKey === 'ml' ? 'Ananya Nair' : langKey === 'de' ? 'Lukas Weber' : 'Maya Lin',
-              role: 'Lead Host / Protagonist',
+              role: 'Lead Protagonist',
               ageRange: 'early 30s',
               ethnicityAndLook:
                 langKey === 'ml'
-                  ? 'South Indian woman with natural warm brown skin, expressive dark eyes, subtle natural smile lines'
+                  ? 'South Indian woman with natural warm brown skin, oval face, expressive dark eyes'
                   : langKey === 'de'
-                    ? 'European man with natural fair skin, light stubble, warm approachable eyes'
-                    : 'confident woman in her early 30s with natural skin texture and expressive eyes',
+                    ? 'European man with natural fair skin, defined jawline, light stubble, warm eyes'
+                    : 'woman in her early 30s with natural warm skin texture, oval face, expressive dark eyes',
               hairAndStyle: 'natural dark hair neatly styled',
               wardrobe: 'tailored dark navy blazer over crisp off-white cotton shirt',
               expressionStyle: 'calm, sincere, engaging eye contact',
+              lockedIdentityTag:
+                langKey === 'ml'
+                  ? 'early 30s South Indian woman, warm brown skin, oval face, dark hair in neat low bun, navy blazer over white cotton shirt'
+                  : langKey === 'de'
+                    ? 'early 30s European man, light stubble, short textured brown hair, tailored dark navy blazer over crisp white shirt'
+                    : 'early 30s woman, natural warm skin, dark shoulder-length hair, tailored dark navy blazer over crisp white shirt',
               voiceHint: 'Warm, grounded storyteller',
             },
             {
               name: langKey === 'ml' ? 'Arjun Menon' : langKey === 'de' ? 'Hannah Becker' : 'David Rivera',
-              role: 'Co-Star / Specialist',
+              role: 'Co-Star / Mentor',
               ageRange: 'mid 30s',
               ethnicityAndLook:
                 langKey === 'ml'
@@ -4143,22 +4370,124 @@ Return strict JSON.`;
               hairAndStyle: 'short textured dark hair',
               wardrobe: 'olive linen overshirt over charcoal tee',
               expressionStyle: 'attentive, authentic, conversational',
+              lockedIdentityTag:
+                langKey === 'ml'
+                  ? 'mid 30s South Indian man, short neat beard, wheatish-brown skin, olive linen overshirt over charcoal tee'
+                  : langKey === 'de'
+                    ? 'mid 30s European woman, light brown hair, natural makeup, olive linen blazer over charcoal top'
+                    : 'mid 30s man, short dark hair, light beard, olive linen overshirt over charcoal tee',
               voiceHint: 'Clear, calm expert tone',
             },
           ];
 
-      const actors = rawActors.map((a, idx) => ({
-        id: `actor-${idx + 1}`,
-        name: String(a.name || `Actor ${idx + 1}`).slice(0, 56),
-        role: String(a.role || (idx === 0 ? 'Lead Actor' : 'Supporting Actor')).slice(0, 64),
-        ageRange: String(a.ageRange || 'early 30s').slice(0, 32),
-        ethnicityAndLook: String(a.ethnicityAndLook || 'realistic natural human features, visible natural skin texture').slice(0, 220),
-        hairAndStyle: String(a.hairAndStyle || 'natural neatly styled hair').slice(0, 120),
-        wardrobe: String(a.wardrobe || 'smart casual cinematic wardrobe').slice(0, 180),
-        expressionStyle: String(a.expressionStyle || 'natural authentic human emotion').slice(0, 120),
-        voiceHint: String(a.voiceHint || 'Natural documentary voice').slice(0, 100),
-        seed: (masterSeed + idx * 1777) % 999999,
-      }));
+      const actors = rawActors.map((a, idx) => {
+        const ageRange = String(a.ageRange || 'early 30s').slice(0, 32);
+        const ethnicityAndLook = String(
+          a.ethnicityAndLook || 'realistic natural human features, visible natural skin texture'
+        ).slice(0, 220);
+        const hairAndStyle = String(a.hairAndStyle || 'natural neatly styled hair').slice(0, 120);
+        const wardrobe = String(a.wardrobe || 'smart casual cinematic wardrobe').slice(0, 180);
+        const lockedIdentityTag = String(
+          a.lockedIdentityTag || `${ageRange}, ${ethnicityAndLook}, ${hairAndStyle}, wearing ${wardrobe}`
+        ).slice(0, 220);
+        return {
+          id: `actor-${idx + 1}`,
+          name: String(a.name || `Character ${idx + 1}`).slice(0, 56),
+          role: String(a.role || (idx === 0 ? 'Lead Character' : 'Supporting Character')).slice(0, 64),
+          ageRange,
+          ethnicityAndLook,
+          hairAndStyle,
+          wardrobe,
+          expressionStyle: String(a.expressionStyle || 'natural authentic human emotion').slice(0, 120),
+          lockedIdentityTag,
+          referencePortraitUrl: undefined as string | undefined,
+          faceLockSource: undefined as string | undefined,
+          voiceHint: String(a.voiceHint || 'Natural documentary voice').slice(0, 100),
+          seed: (masterSeed + idx * 4327) % 999999,
+        };
+      });
+
+      const validActorIds = new Set(actors.map((a) => a.id));
+      const allowedFramings = new Set(['close-up', 'medium-shot', 'two-shot', 'wide-establishing']);
+
+      // Build normalized Scene-by-Scene Continuity Script assignments
+      const sceneAssignments = safeScenes.map((s, idx) => {
+        const match = Array.isArray(parsed.sceneAssignments)
+          ? parsed.sceneAssignments.find((item) => Math.floor(Number(item?.sceneIndex)) === idx)
+          : undefined;
+        const primaryCandidate = String(match?.primaryActorId || '').trim();
+        const primaryActorId = validActorIds.has(primaryCandidate)
+          ? primaryCandidate
+          : actors[idx % actors.length].id;
+        const rawIds = Array.isArray(match?.actorIds)
+          ? match!.actorIds.map((x) => String(x).trim()).filter((x) => validActorIds.has(x))
+          : [];
+        const dedupedIds = Array.from(new Set([primaryActorId, ...rawIds])).slice(0, 2);
+        const framingRaw = String(match?.shotFraming || '');
+        const shotFraming = (
+          dedupedIds.length > 1
+            ? 'two-shot'
+            : allowedFramings.has(framingRaw)
+              ? framingRaw
+              : 'medium-shot'
+        ) as 'close-up' | 'medium-shot' | 'two-shot' | 'wide-establishing';
+        return {
+          sceneIndex: idx,
+          sceneTitle: String(s?.title || `Scene ${idx + 1}`).slice(0, 100),
+          primaryActorId,
+          actorIds: dedupedIds,
+          location: String(match?.location || s?.exactVisualSubject || s?.title || 'Story Location').slice(0, 120),
+          continuityBeat: String(match?.continuityBeat || 'Keep exact locked face, hair, and wardrobe from cast sheet.').slice(0, 180),
+          shotFraming,
+        };
+      });
+
+      // Automatically generate a crisp front-facing Master Reference Portrait for EVERY character in the script
+      let usedPollinationsLast = false;
+      for (let i = 0; i < actors.length; i++) {
+        const actor = actors[i];
+        if (usedPollinationsLast) {
+          await new Promise((resolve) => setTimeout(resolve, 2800));
+        }
+        const masterPortraitPrompt = `Front-facing studio headshot portrait of ONE real human actor: ${actor.lockedIdentityTag}. Centered face looking directly at camera, eyes clearly visible, calm natural expression, plain soft neutral studio backdrop, even daylight across face, realistic skin pores, 85mm cinema portrait lens, photorealistic live-action photography, no sunglasses, no hat, no hand near face, no text, no watermark`;
+        const portraitImg = await generateSeededFluxImage(
+          masterPortraitPrompt,
+          512,
+          640,
+          actor.seed,
+          true
+        );
+        if (portraitImg) {
+          actor.referencePortraitUrl = `/api/media/proxy?url=${encodeURIComponent(portraitImg.url)}`;
+          actor.faceLockSource = portraitImg.provider.includes('Pollinations')
+            ? 'Auto Cast Portrait (FLUX)'
+            : 'Auto Cast Portrait (FLUX.1-schnell)';
+          usedPollinationsLast = portraitImg.provider.includes('Pollinations');
+        }
+      }
+
+      // Format readable Master Character Continuity Script
+      const actorNameById = new Map(actors.map((a) => [a.id, `${a.name} (${a.role})`]));
+      const scriptLines: string[] = [
+        `CHARACTER CONTINUITY SCRIPT — ${String(projectTitle).slice(0, 100).toUpperCase()}`,
+        `Style: ${String(parsed.castingStyle || '35mm Cinema Live-Action Realism').slice(0, 80)}`,
+        '',
+        'LOCKED CAST SHEET',
+        ...actors.map(
+          (a) =>
+            `• [${a.id.toUpperCase()}] ${a.name} — ${a.role} (${a.ageRange})\n  Identity Lock: ${a.lockedIdentityTag}\n  Wardrobe Lock: ${a.wardrobe} | Seed: #${a.seed}${a.referencePortraitUrl ? ' | Portrait: LOCKED' : ' | Portrait: Pending Scene Lock'}`
+        ),
+      ];
+      if (sceneAssignments.length > 0) {
+        scriptLines.push('', 'SCENE-BY-SCENE CONTINUITY BREAKDOWN');
+        for (const sa of sceneAssignments) {
+          const castNames = sa.actorIds.map((id) => actorNameById.get(id) || id).join(' + ');
+          scriptLines.push(
+            `SC ${String(sa.sceneIndex + 1).padStart(2, '0')} — ${sa.sceneTitle}\n  Cast: ${castNames} | Framing: ${sa.shotFraming} | Location: ${sa.location}\n  Continuity Beat: ${sa.continuityBeat}`
+          );
+        }
+      }
+      const continuityScriptText = scriptLines.join('\n');
 
       res.json({
         castBible: {
@@ -4166,13 +4495,15 @@ Return strict JSON.`;
           castingStyle: String(parsed.castingStyle || '35mm Cinema Live-Action Realism').slice(0, 80),
           seed: masterSeed,
           actors,
+          sceneAssignments,
+          continuityScriptText,
           continuityRules:
             Array.isArray(parsed.continuityRules) && parsed.continuityRules.length > 0
               ? parsed.continuityRules.slice(0, 5).map((r) => String(r).slice(0, 140))
               : [
-                  'Photorealistic live-action 35mm cinema film look with natural skin pores and authentic lighting',
-                  'Keep each actor face, age, hair, and wardrobe locked across every scene',
-                  'No cartoon, anime, CGI doll, or plastic-looking skin',
+                  'Each script character has their own locked reference portrait, seed, and wardrobe',
+                  'Every scene locks the assigned character via Kontext / PuLID / InsightFace face swap',
+                  'Video animation uses image-to-video strictly from each face-locked frame',
                 ],
           directorModelLabel: directorRes.modelLabel,
         },
@@ -4194,6 +4525,8 @@ Return strict JSON.`;
         aspectRatio = '9:16',
         sceneIndex = 0,
         castBible,
+        activeActorId = '',
+        characterRefUrls = {},
         skipRemoteVideo = false,
       }: {
         sceneTitle?: string;
@@ -4215,9 +4548,21 @@ Return strict JSON.`;
             hairAndStyle?: string;
             wardrobe?: string;
             expressionStyle?: string;
+            lockedIdentityTag?: string;
+            referencePortraitUrl?: string;
             seed?: number;
           }>;
+          sceneAssignments?: Array<{
+            sceneIndex?: number;
+            primaryActorId?: string;
+            actorIds?: string[];
+            location?: string;
+            continuityBeat?: string;
+            shotFraming?: string;
+          }>;
         };
+        activeActorId?: string;
+        characterRefUrls?: Record<string, string>;
         skipRemoteVideo?: boolean;
       } = req.body ?? {};
 
@@ -4236,24 +4581,44 @@ Return strict JSON.`;
       const fluxDims = fluxDimsMap[aspectRatio] || fluxDimsMap['9:16'];
       const ltxDims = ltxDimsMap[aspectRatio] || ltxDimsMap['9:16'];
 
+      // Look up the EXACT character assigned to this scene by the Continuity Script
       const cast = Array.isArray(castBible?.actors) ? castBible!.actors.slice(0, 3) : [];
-      const leadActor = cast[sceneIndex % Math.max(1, cast.length)] || {
-        name: 'Lead Actor',
-        role: 'Protagonist',
-        ageRange: 'early 30s',
-        ethnicityAndLook: 'realistic natural human with authentic skin texture and expressive eyes',
-        hairAndStyle: 'natural neatly styled dark hair',
-        wardrobe: 'tailored cinematic smart-casual attire',
-        expressionStyle: 'sincere, composed, engaging',
-        seed: 424242,
-      };
-      const coActor = cast.length > 1 ? cast[(sceneIndex + 1) % cast.length] : null;
+      const sceneAssignment = Array.isArray(castBible?.sceneAssignments)
+        ? castBible!.sceneAssignments.find((sa) => Math.floor(Number(sa?.sceneIndex)) === sceneIndex)
+        : undefined;
+
+      const requestedPrimaryId = String(activeActorId || sceneAssignment?.primaryActorId || '').trim();
+      const leadActor =
+        cast.find((a) => a.id === requestedPrimaryId) ||
+        cast[0] || {
+          id: 'actor-1',
+          name: 'Lead Character',
+          role: 'Protagonist',
+          ageRange: 'early 30s',
+          ethnicityAndLook: 'realistic natural human with authentic skin texture and expressive eyes',
+          hairAndStyle: 'natural neatly styled dark hair',
+          wardrobe: 'tailored cinematic smart-casual attire',
+          expressionStyle: 'sincere, composed, engaging',
+          lockedIdentityTag: 'early 30s realistic human, natural skin texture, neatly styled dark hair, tailored navy blazer over white shirt',
+          seed: 424242,
+        };
+
+      const assignedIds = Array.isArray(sceneAssignment?.actorIds) ? sceneAssignment!.actorIds : [];
+      const coActorId = assignedIds.find((id) => id && id !== leadActor.id);
+      const coActor = coActorId ? cast.find((a) => a.id === coActorId) || null : null;
+
+      const primaryActorId = String(leadActor.id || 'actor-1');
+      const leadIdentityTag = String(
+        leadActor.lockedIdentityTag ||
+          `${leadActor.ageRange || 'early 30s'}, ${leadActor.ethnicityAndLook || 'natural human features'}, ${leadActor.hairAndStyle || 'neat hair'}, wearing ${leadActor.wardrobe || 'smart-casual blazer'}`
+      ).slice(0, 220);
+
       const lockedSeed =
         typeof leadActor.seed === 'number' && Number.isFinite(leadActor.seed) && leadActor.seed > 0
           ? Math.floor(leadActor.seed % 999999)
           : typeof castBible?.seed === 'number' && Number.isFinite(castBible.seed) && castBible.seed > 0
             ? Math.floor(castBible.seed % 999999)
-            : 424242 + sceneIndex * 101;
+            : 424242;
 
       const gradeMoodMap: Record<string, string> = {
         'cinematic-teal': 'subtle teal shadows and warm skin highlights, anamorphic 35mm cinema grade',
@@ -4264,26 +4629,44 @@ Return strict JSON.`;
       };
       const gradeMood = gradeMoodMap[colorGrade] || gradeMoodMap['cinematic-teal'];
 
+      // Resolve THIS character's validated master reference portrait URL
+      const mapRefUrl =
+        characterRefUrls && typeof characterRefUrls === 'object'
+          ? String(characterRefUrls[primaryActorId] || '').trim()
+          : '';
+      const candidateRefUrl = mapRefUrl || String(leadActor.referencePortraitUrl || '').trim();
+      const validatedLeadRef = candidateRefUrl
+        ? await fetchValidatedImageBuffer(candidateRefUrl)
+        : null;
+
+      const coActorIdentityTag = coActor
+        ? String(
+            coActor.lockedIdentityTag ||
+              `${coActor.ageRange || 'mid 30s'}, ${coActor.ethnicityAndLook || 'natural human'}, ${coActor.wardrobe || 'smart casual'}`
+          ).slice(0, 180)
+        : '';
+
       const dirRes = await callNemotron3JsonDirector({
         systemInstruction:
-          'You are a live-action film director shooting photorealistic human actors for FLUX.1 + LTX-Video AI. Keep actors looking 100% like real filmed humans (natural skin pores, realistic lighting, ARRI Alexa 35mm lens). Output valid JSON only.',
-        userPrompt: `Direct this live-action AI video scene featuring real-looking human actors matching the narration.
+          'You are a live-action film director shooting a photorealistic human character strictly following the Continuity Script. Keep EACH character face, age, hair, and wardrobe 100% consistent across the full video with faces clearly visible toward camera. Output valid JSON only.',
+        userPrompt: `Direct Scene #${sceneIndex + 1} following the locked Continuity Script.
 Scene #${sceneIndex + 1}: ${String(sceneTitle).slice(0, 120)}
-Visual subject: ${String(exactVisualSubject || sceneTitle).slice(0, 200)}
-Shot idea: ${String(shotPrompt).slice(0, 260)}
+Location: ${String(sceneAssignment?.location || exactVisualSubject || sceneTitle).slice(0, 180)}
+Continuity Beat: ${String(sceneAssignment?.continuityBeat || shotPrompt || sceneTitle).slice(0, 220)}
 Narration: ${String(narration).slice(0, 500)}
 Lighting / color grade: ${gradeMood}
-Lead actor locked sheet: ${leadActor.name} (${leadActor.ageRange}), ${leadActor.ethnicityAndLook}, hair: ${leadActor.hairAndStyle}, wardrobe: ${leadActor.wardrobe}, expression: ${leadActor.expressionStyle}.
-${coActor ? `Optional co-actor locked sheet: ${coActor.name} (${coActor.ageRange}), ${coActor.ethnicityAndLook}, hair: ${coActor.hairAndStyle}, wardrobe: ${coActor.wardrobe}.` : ''}
+PRIMARY ASSIGNED CHARACTER (face locked): ${leadActor.name} (${leadActor.role}) — ${leadIdentityTag}. Expression: ${leadActor.expressionStyle}.
+${coActor ? `CO-STAR ASSIGNED IN THIS SCENE: ${coActor.name} (${coActor.role}) — ${coActorIdentityTag}. Frame both clearly with ${leadActor.name} foregrounded.` : 'Solo shot featuring this assigned character clearly facing toward camera.'}
 
 Return strict JSON:
-- includeCoActor: boolean (true only if dialogue or two people naturally fit this shot)
-- framing: "close-up" | "medium-shot" | "two-shot" | "wide-establishing" | "over-shoulder"
+- includeCoActor: boolean (${coActor ? 'true' : 'false'})
+- framing: "close-up" | "medium-shot" | "two-shot" | "wide-establishing" | "over-shoulder" (prefer "medium-shot" or "close-up" or "two-shot" with face clearly visible)
 - cameraMovement: short film direction (e.g., "Slow 35mm dolly-in")
-- cinemaPrompt: 45-70 word photorealistic film-still prompt explicitly including the exact actor description(s), setting matching the narration, natural candid pose, skin texture, shallow depth of field, ARRI Alexa 35mm lens, NO cartoon/3D/CGI/text/watermark
-- secondaryAnglePrompt: 35-55 word complementary reverse/reaction shot prompt with same actor(s) & setting
-- motionPrompt: 25-40 word natural human motion prompt for LTX-Video (realistic breathing, blinking, subtle speaking lip/jaw movement, head turns, natural hand gestures, smooth cinema camera movement)
-- directorNote: 1 concise sentence explaining the shot choice.`,
+- cinemaPrompt: 40-65 word photorealistic film-still prompt showing the EXACT locked character(s) (${leadIdentityTag}${coActor ? ` alongside ${coActorIdentityTag}` : ''}) in the narration's setting, face clearly visible, natural candid pose, visible skin texture, ARRI Alexa 35mm lens, NO sunglasses/masks/back-of-head/cartoon/CGI/text
+- kontextEditPrompt: 28-45 word edit instruction: "Keep the exact same person from the reference photo (identical face, age, hair, skin tone, and wardrobe) and place them in ..."
+- secondaryAnglePrompt: 30-45 word complementary close-up / 3/4 shot keeping the exact same character & exact same outfit
+- motionPrompt: 25-35 word subtle natural human motion prompt for LTX-Video I2V (natural blinking, gentle breathing, subtle speaking expression, soft camera push-in, KEEP FACE & WARDROBE STEADY)
+- directorNote: 1 concise sentence explaining the shot & continuity choice.`,
         geminiFallbackSchema: {
           type: Type.OBJECT,
           properties: {
@@ -4294,11 +4677,12 @@ Return strict JSON:
             },
             cameraMovement: { type: Type.STRING },
             cinemaPrompt: { type: Type.STRING },
+            kontextEditPrompt: { type: Type.STRING },
             secondaryAnglePrompt: { type: Type.STRING },
             motionPrompt: { type: Type.STRING },
             directorNote: { type: Type.STRING },
           },
-          required: ['includeCoActor', 'framing', 'cameraMovement', 'cinemaPrompt', 'motionPrompt', 'directorNote'],
+          required: ['includeCoActor', 'framing', 'cameraMovement', 'cinemaPrompt', 'kontextEditPrompt', 'motionPrompt', 'directorNote'],
         },
       });
 
@@ -4307,65 +4691,129 @@ Return strict JSON:
         framing?: 'close-up' | 'medium-shot' | 'two-shot' | 'wide-establishing' | 'over-shoulder';
         cameraMovement?: string;
         cinemaPrompt?: string;
+        kontextEditPrompt?: string;
         secondaryAnglePrompt?: string;
         motionPrompt?: string;
         directorNote?: string;
       };
 
-      const useTwoActors = Boolean(dir.includeCoActor && coActor);
+      const useTwoActors = Boolean(coActor && dir.includeCoActor !== false);
       const framingSet = new Set(['close-up', 'medium-shot', 'two-shot', 'wide-establishing', 'over-shoulder']);
       const framing = (
         useTwoActors
           ? 'two-shot'
-          : framingSet.has(String(dir.framing || ''))
+          : framingSet.has(String(dir.framing || '')) && dir.framing !== 'over-shoulder'
             ? String(dir.framing)
-            : 'medium-shot'
+            : sceneAssignment?.shotFraming && sceneAssignment.shotFraming !== 'two-shot'
+              ? sceneAssignment.shotFraming
+              : 'medium-shot'
       ) as 'close-up' | 'medium-shot' | 'two-shot' | 'wide-establishing' | 'over-shoulder';
 
-      const cinemaPrompt = String(
+      const rawDirPrompt = String(
         dir.cinemaPrompt ||
-          `Candid photorealistic 35mm cinema still of ${leadActor.name}, ${leadActor.ageRange}, ${leadActor.ethnicityAndLook}, wearing ${leadActor.wardrobe}, inside ${exactVisualSubject || sceneTitle}, ${gradeMood}, natural skin texture, shallow depth of field, shot on ARRI Alexa, no text, no watermark`
-      ).slice(0, 560);
+          `in ${sceneAssignment?.location || exactVisualSubject || sceneTitle}, ${gradeMood}, face clearly visible toward camera, natural skin texture, shallow depth of field, shot on ARRI Alexa, no text, no watermark`
+      );
+      const castLockHeader = useTwoActors && coActor
+        ? `two realistic people: foreground ${leadIdentityTag}, alongside ${coActorIdentityTag}`
+        : `the same person: ${leadIdentityTag}`;
+      const cinemaPrompt = `Photorealistic 35mm cinema ${framing} of ${castLockHeader}. ${rawDirPrompt}. Faces clearly visible in natural light, sharp focus on eyes, no sunglasses, no text, no watermark.`.slice(0, 560);
+
+      const kontextEditPrompt = String(
+        dir.kontextEditPrompt ||
+          `Keep the exact same person from the reference photo (identical face, age, hair, skin tone, and wardrobe: ${leadActor.wardrobe}) and place them in ${sceneAssignment?.location || exactVisualSubject || sceneTitle}, ${gradeMood}, candid natural pose looking slightly toward camera, 35mm cinema lighting, no text, no watermark`
+      ).slice(0, 420);
 
       const motionPrompt = String(
         dir.motionPrompt ||
-          `Live-action 35mm film shot, the realistic human actor breathes naturally, blinks, makes subtle expressive head and hand gestures as if speaking, soft cinema camera push-in, natural lighting, authentic real-world movement`
+          `Subtle natural live-action 35mm film shot keeping the character's face and outfit completely identical. Gentle breathing, natural eye blinks, slight warm head nod, subtle cinema dolly-in, steady lighting.`
       ).slice(0, 360);
 
       const negativePrompt =
-        'worst quality, blurry, jittery, distorted face, extra fingers, deformed hands, cartoon, anime, 3d render, cgi, wax skin, plastic face, watermark, text, logo, subtitles';
+        'different person, face morphing, changing age, changing hair, worst quality, blurry, jittery, distorted face, extra fingers, deformed hands, cartoon, anime, 3d render, cgi, wax skin, plastic face, watermark, text, logo, subtitles';
 
+      const actorIds = useTwoActors && coActor
+        ? [primaryActorId, String(coActor.id || 'actor-2')]
+        : [primaryActorId];
       const actorNames = useTwoActors && coActor
-        ? [String(leadActor.name || 'Actor 1'), String(coActor.name || 'Actor 2')]
-        : [String(leadActor.name || 'Lead Actor')];
-
-      // Step 2: Generate photorealistic live-action keyframe via Free FLUX.1-schnell
-      const primaryImg = await generateSeededFluxImage(
-        cinemaPrompt,
-        fluxDims.w,
-        fluxDims.h,
-        lockedSeed
-      );
+        ? [String(leadActor.name || 'Character 1'), String(coActor.name || 'Character 2')]
+        : [String(leadActor.name || 'Lead Character')];
 
       let keyframeUrl: string | undefined;
+      let keyframeBuf: Buffer | null = null;
+      let keyframeMime = 'image/jpeg';
       let secondaryKeyframeUrl: string | undefined;
       let videoUrl: string | undefined;
       let renderMode: 'ltx-i2v-video' | 'ltx-t2v-video' | 'wan22-i2v-video' | 'flux-cinema-2shot' =
         'flux-cinema-2shot';
-      let engineLabel = 'FLUX.1-schnell Photorealistic Actors';
+      let engineLabel = 'FLUX Photorealistic Characters';
+      let identityLocked = false;
+      let identityEngineLabel = 'Seed + Continuity Prompt';
       let isRealAiVideo = false;
       let videoStatusNote = '';
 
-      if (primaryImg) {
-        keyframeUrl = `/api/media/proxy?url=${encodeURIComponent(primaryImg.url)}`;
+      // Step 2A: For solo scenes with a locked portrait, try FLUX.1-Kontext / PuLID identity editors first
+      if (validatedLeadRef && !useTwoActors) {
+        const idEdited = await tryFreeIdentityEditImage({
+          refBuf: validatedLeadRef.buffer,
+          refMime: validatedLeadRef.mimeType,
+          kontextEditPrompt,
+          fullPrompt: cinemaPrompt,
+          width: fluxDims.w,
+          height: fluxDims.h,
+          seed: lockedSeed,
+        });
+        if (idEdited) {
+          keyframeUrl = idEdited.proxyUrl;
+          keyframeBuf = idEdited.buffer;
+          keyframeMime = idEdited.mimeType;
+          identityLocked = true;
+          identityEngineLabel = idEdited.engineLabel;
+          engineLabel = idEdited.engineLabel;
+        }
       }
 
-      // Step 3: Animate the photorealistic actor into real AI H.264 video (LTX-Video Distilled free, or Wan 2.2 with HF_TOKEN)
-      if (!skipRemoteVideo) {
-        if (process.env.HF_TOKEN?.trim() && primaryImg) {
+      // Step 2B: Seed-locked FLUX with verbatim identity tag + REAL InsightFace face-swap (cpu-basic, free!)
+      if (!keyframeUrl) {
+        const baseImg = await generateSeededFluxImage(
+          cinemaPrompt,
+          fluxDims.w,
+          fluxDims.h,
+          lockedSeed,
+          true
+        );
+        if (baseImg) {
+          keyframeUrl = `/api/media/proxy?url=${encodeURIComponent(baseImg.url)}`;
+          keyframeBuf = baseImg.buffer;
+          keyframeMime = baseImg.mimeType;
+          engineLabel = baseImg.provider.includes('Pollinations')
+            ? 'FLUX Photorealistic Characters'
+            : 'FLUX.1-schnell Photorealistic Characters';
+
+          if (validatedLeadRef) {
+            const swapped = await swapFaceWithFreeInsightFace(
+              validatedLeadRef.buffer,
+              validatedLeadRef.mimeType,
+              baseImg.buffer,
+              baseImg.mimeType
+            );
+            if (swapped) {
+              keyframeUrl = swapped.proxyUrl;
+              keyframeBuf = swapped.buffer;
+              keyframeMime = swapped.mimeType;
+              identityLocked = true;
+              identityEngineLabel = 'InsightFace Swap Lock (Free)';
+              engineLabel = 'FLUX + InsightFace Lock (Free)';
+            }
+          }
+        }
+      }
+
+      // Step 3: Animate ONLY via Image-to-Video from the face-locked keyframe (never T2V)
+      if (!skipRemoteVideo && keyframeBuf) {
+        if (process.env.HF_TOKEN?.trim()) {
           const wanRes = await generateFreeCharacterAiVideo({
-            startBuffer: primaryImg.buffer,
-            startMime: primaryImg.mimeType,
+            startBuffer: keyframeBuf,
+            startMime: keyframeMime,
             motionPrompt,
             genDims: fluxDims,
             lockedSeed,
@@ -4374,19 +4822,19 @@ Return strict JSON:
           if (wanRes.videoUrl) {
             videoUrl = wanRes.videoUrl;
             renderMode = 'wan22-i2v-video';
-            engineLabel = `FLUX.1-schnell + ${wanRes.spaceLabel || 'Wan 2.2 AI Video'}`;
+            engineLabel = `${identityLocked ? 'Face-Locked + ' : ''}${wanRes.spaceLabel || 'Wan 2.2 AI Video'}`;
             isRealAiVideo = true;
-            videoStatusNote = `Photorealistic live-action human actor video generated by ${wanRes.spaceLabel || 'Wan 2.2'} (${actorNames.join(' & ')}).`;
+            videoStatusNote = `Face-locked live-action video animated by ${wanRes.spaceLabel || 'Wan 2.2'} (${actorNames.join(' & ')}).`;
           }
         }
 
-        if (!videoUrl && primaryImg) {
+        if (!videoUrl) {
           const ltxI2v = await runFreeLtxHumanVideo({
             mode: 'i2v',
             prompt: motionPrompt,
             negativePrompt,
-            keyframeBuf: primaryImg.buffer,
-            keyframeMime: primaryImg.mimeType,
+            keyframeBuf,
+            keyframeMime,
             width: ltxDims.w,
             height: ltxDims.h,
             seed: lockedSeed,
@@ -4394,57 +4842,63 @@ Return strict JSON:
           if (ltxI2v.videoUrl) {
             videoUrl = ltxI2v.videoUrl;
             renderMode = 'ltx-i2v-video';
-            engineLabel = 'FLUX.1-schnell + LTX-Video AI (Free)';
+            engineLabel = identityLocked
+              ? `${identityEngineLabel} + LTX-Video I2V`
+              : 'FLUX + LTX-Video I2V (Free)';
             isRealAiVideo = true;
-            videoStatusNote = `Real 30fps AI human actor video generated from FLUX keyframe via Lightricks LTX-Video Distilled (${actorNames.join(' & ')}).`;
+            videoStatusNote = identityLocked
+              ? `Face-locked 30fps AI video animated directly from ${leadActor.name}'s consistent keyframe (${identityEngineLabel}).`
+              : `Real 30fps AI video animated directly from scene keyframe via LTX-Video I2V.`;
           } else {
-            videoStatusNote = ltxI2v.errorNote || '';
-          }
-        }
-
-        if (!videoUrl) {
-          const ltxT2v = await runFreeLtxHumanVideo({
-            mode: 't2v',
-            prompt: `${cinemaPrompt}. ${motionPrompt}`.slice(0, 480),
-            negativePrompt,
-            width: ltxDims.w,
-            height: ltxDims.h,
-            seed: lockedSeed,
-          });
-          if (ltxT2v.videoUrl) {
-            videoUrl = ltxT2v.videoUrl;
-            renderMode = 'ltx-t2v-video';
-            engineLabel = 'LTX-Video Distilled AI (Free)';
-            isRealAiVideo = true;
-            videoStatusNote = `Real 30fps AI human actor video generated directly via Lightricks LTX-Video Distilled (${actorNames.join(' & ')}).`;
-          } else if (!videoStatusNote) {
-            videoStatusNote = ltxT2v.errorNote || 'Free LTX-Video queue temporarily busy';
+            videoStatusNote = ltxI2v.errorNote || 'Free LTX-Video queue temporarily busy';
           }
         }
       }
 
-      // Step 4: If video queue was transiently busy, add a second photorealistic FLUX reaction/angle shot
-      if (!videoUrl) {
-        const secondaryPrompt = String(
+      // Step 4: If video queue was transiently busy, add a face-locked secondary reaction/angle shot for the SAME character
+      if (!videoUrl && keyframeBuf) {
+        const secondaryPrompt = `Photorealistic 35mm cinema close-up of the same person: ${leadIdentityTag}. ${String(
           dir.secondaryAnglePrompt ||
-            `Reverse medium close-up 35mm cinema still of ${leadActor.name}, ${leadActor.ethnicityAndLook}, ${leadActor.wardrobe}, in ${exactVisualSubject || sceneTitle}, ${gradeMood}, authentic human expression, shallow depth of field, no text`
-        ).slice(0, 520);
+            `Warm natural 3/4 portrait expression inside ${sceneAssignment?.location || exactVisualSubject || sceneTitle}, ${gradeMood}`
+        )}. Face clearly visible toward camera, sharp eyes, no text, no watermark.`.slice(0, 520);
+
         const secondaryImg = await generateSeededFluxImage(
           secondaryPrompt,
           fluxDims.w,
           fluxDims.h,
-          (lockedSeed + 97) % 999999
+          (lockedSeed + 97) % 999999,
+          false
         );
         if (secondaryImg) {
-          secondaryKeyframeUrl = `/api/media/proxy?url=${encodeURIComponent(secondaryImg.url)}`;
-          engineLabel = 'FLUX.1-schnell Photorealistic 2-Shot (Free)';
+          let secUrl = `/api/media/proxy?url=${encodeURIComponent(secondaryImg.url)}`;
+          const faceRefForSec = validatedLeadRef || {
+            buffer: keyframeBuf,
+            mimeType: keyframeMime,
+          };
+          const secSwapped = await swapFaceWithFreeInsightFace(
+            faceRefForSec.buffer,
+            faceRefForSec.mimeType,
+            secondaryImg.buffer,
+            secondaryImg.mimeType
+          );
+          if (secSwapped) {
+            secUrl = secSwapped.proxyUrl;
+          }
+          secondaryKeyframeUrl = secUrl;
+          engineLabel = identityLocked
+            ? `${identityEngineLabel} · 2-Shot`
+            : 'FLUX Photorealistic 2-Shot (Free)';
         }
         const fallbackLabel = secondaryKeyframeUrl
-          ? 'photorealistic FLUX 2-shot actors'
-          : 'photorealistic FLUX actor keyframe';
+          ? identityLocked
+            ? `face-locked 2-shot (${identityEngineLabel})`
+            : 'photorealistic FLUX 2-shot characters'
+          : identityLocked
+            ? `face-locked keyframe (${identityEngineLabel})`
+            : 'photorealistic FLUX character keyframe';
         videoStatusNote = videoStatusNote
-          ? `Using ${fallbackLabel} (${videoStatusNote}). Click Re-Shoot Actor to retry AI video.`
-          : `Using ${fallbackLabel}.`;
+          ? `Using ${fallbackLabel} to keep ${leadActor.name} consistent (${videoStatusNote}). Click Re-Shoot Actor to retry I2V video.`
+          : `Using ${fallbackLabel} to keep ${leadActor.name} consistent.`;
       }
 
       if (!keyframeUrl && !videoUrl) {
@@ -4460,6 +4914,9 @@ Return strict JSON:
           videoUrl,
           keyframeUrl,
           secondaryKeyframeUrl,
+          referencePortraitUrl: validatedLeadRef?.canonicalProxyUrl || keyframeUrl,
+          primaryActorId,
+          actorIds,
           actorNames,
           framing,
           cameraMovement: String(dir.cameraMovement || 'Slow 35mm dolly-in').slice(0, 80),
@@ -4467,7 +4924,9 @@ Return strict JSON:
           motionPrompt,
           seed: lockedSeed,
           engineLabel,
-          directorNote: String(dir.directorNote || `Photorealistic live-action shot of ${actorNames.join(' & ')}.`).slice(0, 220),
+          identityLocked,
+          identityEngineLabel,
+          directorNote: String(dir.directorNote || `Consistent live-action shot of ${actorNames.join(' & ')}.`).slice(0, 220),
           directorModelLabel: dirRes.modelLabel,
           isRealAiVideo,
           videoStatusNote,

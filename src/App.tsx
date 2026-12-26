@@ -611,25 +611,41 @@ export default function App() {
 
       const footagePromise = (async () => {
         if (videoStyle === 'human-actors') {
-          let activeCast = humanActorCastBible;
-          if (!activeCast) {
-            const castRes = await postJson<{ castBible: HumanActorCastBible }>(
-              '/api/agents/cast-human-actors',
-              {
-                projectTitle: analysisRes.projectTitle,
-                storySummary: analysisRes.summary,
-                tone,
-                language,
-                castingStyleHint,
-              }
-            );
-            activeCast = castRes.castBible;
-            setHumanActorCastBible(activeCast);
+          let activeCast: HumanActorCastBible = humanActorCastBible && humanActorCastBible.sceneAssignments?.length
+            ? humanActorCastBible
+            : (await postJson<{ castBible: HumanActorCastBible }>(
+                '/api/agents/cast-human-actors',
+                {
+                  projectTitle: analysisRes.projectTitle,
+                  storySummary: analysisRes.summary,
+                  tone,
+                  language,
+                  castingStyleHint,
+                  scenes: sceneDrafts.map((s) => ({
+                    title: s.title,
+                    narration: s.narration,
+                    exactVisualSubject: s.visual.exactVisualSubject || s.title,
+                  })),
+                }
+              )).castBible;
+          setHumanActorCastBible(activeCast);
+
+          const characterRefUrls: Record<string, string> = {};
+          for (const actor of activeCast.actors) {
+            if (actor.referencePortraitUrl) {
+              characterRefUrls[actor.id] = actor.referencePortraitUrl;
+            }
           }
 
           let filmedHits = 0;
+          let faceLockedHits = 0;
           for (let i = 0; i < sceneDrafts.length; i++) {
             const current = sceneDrafts[i];
+            const castSnapshot: HumanActorCastBible = activeCast;
+            const assignment = castSnapshot.sceneAssignments?.find((sa) => sa.sceneIndex === i);
+            const activeActorId = assignment?.primaryActorId || castSnapshot.actors[0]?.id || 'actor-1';
+            const activeActorName =
+              castSnapshot.actors.find((a) => a.id === activeActorId)?.name || 'Character';
             try {
               const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
                 '/api/agents/generate-human-actor-scene',
@@ -642,10 +658,34 @@ export default function App() {
                   aspectRatio,
                   sceneIndex: i,
                   castBible: activeCast,
+                  activeActorId,
+                  characterRefUrls,
                 }
               );
               if (res.humanActorMedia) {
                 filmedHits += 1;
+                if (res.humanActorMedia.identityLocked) {
+                  faceLockedHits += 1;
+                }
+                const resolvedId = res.humanActorMedia.primaryActorId || activeActorId;
+                const resolvedRef =
+                  res.humanActorMedia.referencePortraitUrl || res.humanActorMedia.keyframeUrl || '';
+                if (!characterRefUrls[resolvedId] && resolvedRef) {
+                  characterRefUrls[resolvedId] = resolvedRef;
+                  activeCast = {
+                    ...activeCast,
+                    actors: activeCast.actors.map((a) =>
+                      a.id === resolvedId && !a.referencePortraitUrl
+                        ? {
+                            ...a,
+                            referencePortraitUrl: resolvedRef,
+                            faceLockSource: a.faceLockSource || 'Auto Locked from Script Scene',
+                          }
+                        : a
+                    ),
+                  };
+                  setHumanActorCastBible(activeCast);
+                }
                 sceneDrafts[i] = {
                   ...sceneDrafts[i],
                   visual: {
@@ -661,13 +701,13 @@ export default function App() {
             setScenes([...sceneDrafts]);
             updateStage('visual-assets', {
               status: 'running',
-              detail: `Filmed ${footageDone}/${sceneDrafts.length} realistic human AI actor scenes (FLUX.1 + LTX-Video)…`,
+              detail: `Filmed ${footageDone}/${sceneDrafts.length} consistent character scenes (${activeActorName})…`,
             });
           }
           updateStage('visual-assets', {
             status: 'done',
             durationMs: performance.now() - t4Footage,
-            detail: `Filmed ${filmedHits}/${sceneDrafts.length} realistic human AI actor scenes (${activeCast.actors.map((a) => a.name).join(', ')}).`,
+            detail: `Filmed ${filmedHits}/${sceneDrafts.length} scenes (${faceLockedHits} face-locked · ${activeCast.actors.map((a) => a.name).join(', ')}).`,
           });
         } else if (videoStyle === 'character') {
           // Step 1: Design locked Character Bible + validated attached character cast via Nemotron 3
@@ -1222,9 +1262,12 @@ export default function App() {
     }
   };
 
-  // Realistic Human AI Actors casting & per-scene generation (Free FLUX.1-schnell + LTX-Video Distilled)
-  const ensureHumanActorCastBible = async (): Promise<HumanActorCastBible | null> => {
+  // Realistic Human AI Actors: Automatic Script-Based Multi-Character Continuity (Zero Uploads Needed)
+  const ensureHumanActorCastBible = async (
+    sceneListForScript?: StoryboardScene[]
+  ): Promise<HumanActorCastBible | null> => {
     try {
+      const scriptScenes = sceneListForScript ?? scenes;
       const res = await postJson<{ castBible: HumanActorCastBible }>(
         '/api/agents/cast-human-actors',
         {
@@ -1233,13 +1276,30 @@ export default function App() {
           tone,
           language,
           castingStyleHint,
+          scenes: scriptScenes.map((s) => ({
+            title: s.title,
+            narration: s.narration,
+            exactVisualSubject: s.visual.exactVisualSubject || s.title,
+          })),
         }
       );
       setHumanActorCastBible(res.castBible);
       return res.castBible;
     } catch (err) {
-      setPipelineError(err instanceof Error ? err.message : 'Failed to cast realistic human actors.');
+      setPipelineError(err instanceof Error ? err.message : 'Failed to build character continuity script.');
       return null;
+    }
+  };
+
+  const handleRecastHumanActors = async () => {
+    if (isGeneratingHumanActors || isPipelineRunning) return;
+    setIsGeneratingHumanActors(true);
+    setHumanActorsProgressText('Creating character continuity script & locking every cast portrait…');
+    try {
+      await ensureHumanActorCastBible(scenes);
+    } finally {
+      setIsGeneratingHumanActors(false);
+      setHumanActorsProgressText(null);
     }
   };
 
@@ -1248,17 +1308,34 @@ export default function App() {
   ): Promise<StoryboardScene[]> => {
     if (targetScenes.length === 0) return targetScenes;
     setIsGeneratingHumanActors(true);
-    setHumanActorsProgressText('Casting believable human actors for your story…');
+    setHumanActorsProgressText('Writing character continuity script & locking every character portrait…');
     const working: StoryboardScene[] = [...targetScenes];
 
     try {
-      const activeCast = humanActorCastBible ?? (await ensureHumanActorCastBible());
-      if (!activeCast) return targetScenes;
+      const initialCast: HumanActorCastBible | null =
+        humanActorCastBible && humanActorCastBible.sceneAssignments?.length
+          ? humanActorCastBible
+          : await ensureHumanActorCastBible(targetScenes);
+      if (!initialCast) return targetScenes;
+      let activeCast: HumanActorCastBible = initialCast;
+
+      const characterRefUrls: Record<string, string> = {};
+      for (const actor of activeCast.actors) {
+        if (actor.referencePortraitUrl) {
+          characterRefUrls[actor.id] = actor.referencePortraitUrl;
+        }
+      }
 
       for (let i = 0; i < working.length; i++) {
         const cur = working[i];
+        const castSnapshot: HumanActorCastBible = activeCast;
+        const assignment = castSnapshot.sceneAssignments?.find((sa) => sa.sceneIndex === i);
+        const activeActorId = assignment?.primaryActorId || castSnapshot.actors[0]?.id || 'actor-1';
+        const activeActorName =
+          castSnapshot.actors.find((a) => a.id === activeActorId)?.name || 'Character';
+
         setHumanActorsProgressText(
-          `Filming scene ${i + 1}/${working.length} (FLUX.1-schnell + LTX-Video AI)…`
+          `Filming scene ${i + 1}/${working.length} (${activeActorName} · ${characterRefUrls[activeActorId] ? 'face-locked' : 'locking face'})…`
         );
         try {
           const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
@@ -1272,9 +1349,30 @@ export default function App() {
               aspectRatio,
               sceneIndex: i,
               castBible: activeCast,
+              activeActorId,
+              characterRefUrls,
             }
           );
           if (res.humanActorMedia) {
+            const resolvedId = res.humanActorMedia.primaryActorId || activeActorId;
+            const resolvedRef =
+              res.humanActorMedia.referencePortraitUrl || res.humanActorMedia.keyframeUrl || '';
+            if (!characterRefUrls[resolvedId] && resolvedRef) {
+              characterRefUrls[resolvedId] = resolvedRef;
+              activeCast = {
+                ...activeCast,
+                actors: activeCast.actors.map((a) =>
+                  a.id === resolvedId && !a.referencePortraitUrl
+                    ? {
+                        ...a,
+                        referencePortraitUrl: resolvedRef,
+                        faceLockSource: a.faceLockSource || 'Auto Locked from Script Scene',
+                      }
+                    : a
+                ),
+              };
+              setHumanActorCastBible(activeCast);
+            }
             working[i] = {
               ...working[i],
               visual: {
@@ -1308,8 +1406,29 @@ export default function App() {
     const target = scenes[idx];
     setHumanActorLoadingSceneId(sceneId);
     try {
-      const activeCast = humanActorCastBible ?? (await ensureHumanActorCastBible());
+      let activeCast =
+        humanActorCastBible && humanActorCastBible.sceneAssignments?.length
+          ? humanActorCastBible
+          : await ensureHumanActorCastBible(scenes);
       if (!activeCast) return;
+
+      const characterRefUrls: Record<string, string> = {};
+      for (const actor of activeCast.actors) {
+        if (actor.referencePortraitUrl) {
+          characterRefUrls[actor.id] = actor.referencePortraitUrl;
+        }
+      }
+      for (const s of scenes) {
+        const hm = s.visual.humanActorMedia;
+        if (hm?.primaryActorId && !characterRefUrls[hm.primaryActorId]) {
+          const fallbackRef = hm.referencePortraitUrl || hm.keyframeUrl;
+          if (fallbackRef) characterRefUrls[hm.primaryActorId] = fallbackRef;
+        }
+      }
+
+      const assignment = activeCast.sceneAssignments?.find((sa) => sa.sceneIndex === idx);
+      const activeActorId = assignment?.primaryActorId || activeCast.actors[0]?.id || 'actor-1';
+
       const res = await postJson<{ humanActorMedia: HumanActorSceneAsset }>(
         '/api/agents/generate-human-actor-scene',
         {
@@ -1321,9 +1440,29 @@ export default function App() {
           aspectRatio,
           sceneIndex: idx,
           castBible: activeCast,
+          activeActorId,
+          characterRefUrls,
         }
       );
       if (res.humanActorMedia) {
+        const resolvedId = res.humanActorMedia.primaryActorId || activeActorId;
+        const resolvedRef =
+          res.humanActorMedia.referencePortraitUrl || res.humanActorMedia.keyframeUrl || '';
+        if (resolvedRef && !activeCast.actors.find((a) => a.id === resolvedId)?.referencePortraitUrl) {
+          activeCast = {
+            ...activeCast,
+            actors: activeCast.actors.map((a) =>
+              a.id === resolvedId && !a.referencePortraitUrl
+                ? {
+                    ...a,
+                    referencePortraitUrl: resolvedRef,
+                    faceLockSource: a.faceLockSource || 'Auto Locked from Script Scene',
+                  }
+                : a
+            ),
+          };
+          setHumanActorCastBible(activeCast);
+        }
         setScenes((prev) =>
           prev.map((s) =>
             s.id === sceneId
@@ -1829,6 +1968,8 @@ export default function App() {
                 humanActorCastBible={humanActorCastBible}
                 castingStyleHint={castingStyleHint}
                 onCastingStyleHintChange={setCastingStyleHint}
+                isGeneratingHumanActors={isGeneratingHumanActors}
+                onRecastHumanActors={handleRecastHumanActors}
                 nemotronDirectorLabel={nemotronDirectorLabel}
                 isPipelineRunning={isPipelineRunning}
                 onRunPipeline={handleRunPipeline}

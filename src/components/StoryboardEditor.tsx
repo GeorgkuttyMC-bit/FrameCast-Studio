@@ -372,10 +372,16 @@ export function StoryboardEditor({
                     <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/75 text-white rounded">
                       {showHumanPreview && humanMedia
                         ? humanMedia.renderMode === 'ltx-i2v-video' || humanMedia.renderMode === 'ltx-t2v-video'
-                          ? 'LTX AI VIDEO'
+                          ? humanMedia.identityLocked
+                            ? 'FACE LOCKED · LTX I2V'
+                            : 'LTX AI VIDEO'
                           : humanMedia.renderMode === 'wan22-i2v-video'
-                            ? 'WAN 2.2 VIDEO'
-                            : 'FLUX 2-SHOT'
+                            ? humanMedia.identityLocked
+                              ? 'FACE LOCKED · WAN 2.2'
+                              : 'WAN 2.2 VIDEO'
+                            : humanMedia.identityLocked
+                              ? 'FACE LOCKED · 2-SHOT'
+                              : 'FLUX 2-SHOT'
                         : showCharPreview && charMedia
                           ? charMedia.renderMode === 'threejs-3d-character'
                             ? `3D CHARACTER · ${(charMedia.storyAction || 'acting').replace(/-/g, ' ').toUpperCase()}`

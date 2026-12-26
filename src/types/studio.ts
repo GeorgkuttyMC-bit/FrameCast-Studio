@@ -371,8 +371,21 @@ export interface HumanActorProfile {
   hairAndStyle: string;
   wardrobe: string;
   expressionStyle: string;
+  lockedIdentityTag?: string;
+  referencePortraitUrl?: string;
+  faceLockSource?: string;
   voiceHint?: string;
   seed: number;
+}
+
+export interface HumanActorSceneAssignment {
+  sceneIndex: number;
+  sceneTitle: string;
+  primaryActorId: string;
+  actorIds: string[];
+  location: string;
+  continuityBeat: string;
+  shotFraming: CharacterFraming;
 }
 
 export interface HumanActorCastBible {
@@ -380,6 +393,8 @@ export interface HumanActorCastBible {
   castingStyle: string;
   seed: number;
   actors: HumanActorProfile[];
+  sceneAssignments?: HumanActorSceneAssignment[];
+  continuityScriptText?: string;
   continuityRules: string[];
   directorModelLabel: string;
 }
@@ -395,6 +410,9 @@ export interface HumanActorSceneAsset {
   videoUrl?: string;
   keyframeUrl?: string;
   secondaryKeyframeUrl?: string;
+  referencePortraitUrl?: string;
+  primaryActorId?: string;
+  actorIds?: string[];
   actorNames: string[];
   framing: CharacterFraming;
   cameraMovement: string;
@@ -402,6 +420,8 @@ export interface HumanActorSceneAsset {
   motionPrompt: string;
   seed: number;
   engineLabel: string;
+  identityLocked?: boolean;
+  identityEngineLabel?: string;
   directorNote: string;
   directorModelLabel: string;
   isRealAiVideo: boolean;
