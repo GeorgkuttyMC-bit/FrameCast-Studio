@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Sparkles,
   Subtitles,
   UserCheck,
   Volume2,
@@ -23,6 +24,7 @@ import {
   HumanActorCastBible,
   isAnimatedSceneReady,
   isCharacterSceneReady,
+  isCinemaWebglSceneReady,
   isHumanActorSceneReady,
   StoryboardScene,
   VIDEO_LANGUAGE_OPTIONS,
@@ -50,6 +52,8 @@ interface VideoMonitorProps {
   isGeneratingHumanActors: boolean;
   onGenerateHumanActorVideo: () => void;
   humanActorCastBible: HumanActorCastBible | null;
+  isGeneratingCinemaWebgl: boolean;
+  onGenerateCinemaWebglVideo: () => void;
   showSubtitles: boolean;
   onToggleSubtitles: () => void;
 }
@@ -73,6 +77,8 @@ export function VideoMonitor({
   isGeneratingHumanActors,
   onGenerateHumanActorVideo,
   humanActorCastBible,
+  isGeneratingCinemaWebgl,
+  onGenerateCinemaWebglVideo,
   showSubtitles,
   onToggleSubtitles,
 }: VideoMonitorProps) {
@@ -741,12 +747,15 @@ export function VideoMonitor({
   const animAsset = currentScene.visual.animatedMedia;
   const charAsset = currentScene.visual.characterMedia;
   const humanAsset = currentScene.visual.humanActorMedia;
+  const cinemaAsset = currentScene.visual.cinemaWebglMedia;
   const hasAnimatedScenes =
     scenes.length > 0 && scenes.some((s) => isAnimatedSceneReady(s.visual.animatedMedia));
   const hasCharacterScenes =
     scenes.length > 0 && scenes.some((s) => isCharacterSceneReady(s.visual.characterMedia));
   const hasHumanActorScenes =
     scenes.length > 0 && scenes.some((s) => isHumanActorSceneReady(s.visual.humanActorMedia));
+  const hasCinemaWebglScenes =
+    scenes.length > 0 && scenes.some((s) => isCinemaWebglSceneReady(s.visual.cinemaWebglMedia));
   const langLabel = VIDEO_LANGUAGE_OPTIONS.find((l) => l.id === language)?.label || 'English';
   const progressPct = Math.min(100, (sceneElapsedSec / currentDuration) * 100);
 
@@ -771,6 +780,13 @@ export function VideoMonitor({
     }
   };
 
+  const handleSelectCinemaWebglTab = () => {
+    onVideoStyleChange('cinema-webgl');
+    if (scenes.length > 0 && !hasCinemaWebglScenes && !isGeneratingCinemaWebgl) {
+      onGenerateCinemaWebglVideo();
+    }
+  };
+
   return (
     <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
       <audio ref={audioRef} className="hidden" />
@@ -789,15 +805,18 @@ export function VideoMonitor({
         {(isGeneratingAnimation ||
           isGeneratingCharacters ||
           isGeneratingHumanActors ||
+          isGeneratingCinemaWebgl ||
           (videoStyle === 'animated' && sampleAnimLoading)) && (
-          <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
+          <div className="absolute inset-0 bg-slate-950/75 flex flex-col items-center justify-center gap-2 text-white px-4 text-center">
             <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
             <span className="text-xs font-medium">
-              {isGeneratingHumanActors
-                ? 'Casting photorealistic human actors & generating 30fps AI video (FLUX.1 + LTX-Video)…'
-                : isGeneratingCharacters
-                  ? 'Building articulated 3D characters from your exact face & directing story animation…'
-                  : 'Generating realistic 3D animated scene (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…'}
+              {isGeneratingCinemaWebgl
+                ? 'Directing 9-Pass WebGL Cinema scenes with Free Google Gemini (Real 3D · Verlet · Motion Blur)…'
+                : isGeneratingHumanActors
+                  ? 'Casting photorealistic human actors & generating 30fps AI video (FLUX.1 + LTX-Video)…'
+                  : isGeneratingCharacters
+                    ? 'Building articulated 3D characters from your exact face & directing story animation…'
+                    : 'Generating realistic 3D animated scene (Wan 2.2 / FLUX 3D CGI / Three.js PBR)…'}
             </span>
           </div>
         )}
@@ -907,6 +926,19 @@ export function VideoMonitor({
                 <Clapperboard className="w-3 h-3" />
                 <span>AI Actors</span>
               </button>
+              <button
+                type="button"
+                onClick={handleSelectCinemaWebglTab}
+                disabled={isGeneratingCinemaWebgl}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors disabled:opacity-60 ${
+                  videoStyle === 'cinema-webgl'
+                    ? 'bg-white text-amber-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Cinema 3D</span>
+              </button>
             </div>
 
             <button
@@ -937,7 +969,9 @@ export function VideoMonitor({
         <div className="space-y-1 pt-2 border-t border-slate-100">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <div className="inline-flex items-center gap-1.5 min-w-0">
-              {videoStyle === 'human-actors' ? (
+              {videoStyle === 'cinema-webgl' ? (
+                <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              ) : videoStyle === 'human-actors' ? (
                 <Clapperboard className="w-3.5 h-3.5 text-blue-500 shrink-0" />
               ) : videoStyle === 'character' ? (
                 <UserCheck className="w-3.5 h-3.5 text-blue-500 shrink-0" />
@@ -947,44 +981,55 @@ export function VideoMonitor({
                 <Film className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               )}
               <span className="truncate">
-                {videoStyle === 'human-actors'
-                  ? humanAsset
-                    ? `${humanAsset.engineLabel} · ${humanAsset.actorNames.join(' & ')}`
-                    : humanActorCastBible
-                      ? `${humanActorCastBible.actors.map((a) => a.name).join(', ')} cast · Click AI Actors to generate scenes`
-                      : 'Realistic Human AI Video (FLUX.1-schnell + LTX-Video Free)'
-                  : videoStyle === 'character'
-                    ? charAsset
-                      ? charAsset.renderMode === 'threejs-3d-character'
-                        ? `${charAsset.engineLabel} · ${(charAsset.storyAction || 'acting').replace(/-/g, ' ')} · ${(charAsset.three3dSpec?.archetype || 'cinematic-studio').replace(/-/g, ' ')}`
-                        : `${charAsset.engineLabel} · Seed #${charAsset.seed} · ${charAsset.directorModelLabel}`
-                      : characterBible
-                        ? `${characterBible.name} locked (Seed #${characterBible.seed}) · Click 3D Cast to animate in 3D`
-                        : '3D Character Engine (Exact Face + Story Animation + 3D Worlds)'
-                    : videoStyle === 'animated'
-                      ? animAsset
-                        ? `${animAsset.engineLabel || 'Realistic 3D AI Video'} · ${animAsset.three3dSpec?.archetype || animAsset.motionStyle}`
-                        : '3D AI Video Engine (Wan 2.2 / FLUX / Three.js) · Click 3D AI Video'
-                      : `${bRollSource}${
-                          currentScene.visual.bRollMedia?.tertiaryImageUrl
-                            ? ' · 3-Shot Sequence'
-                            : currentScene.visual.bRollMedia?.secondaryImageUrl
-                              ? ' · 2-Shot Cut'
-                              : ''
-                        }`}
+                {videoStyle === 'cinema-webgl'
+                  ? cinemaAsset
+                    ? `9-Pass WebGL · ${cinemaAsset.spec.instancing.trees} trees / ${cinemaAsset.spec.instancing.bushes.toLocaleString()} bushes / ${cinemaAsset.spec.instancing.grassTufts.toLocaleString()} grass · Verlet + Motion Blur · ${cinemaAsset.directorModelLabel}`
+                    : '9-Pass Three.js WebGL Cinema Engine (Free Google Gemini Director)'
+                  : videoStyle === 'human-actors'
+                    ? humanAsset
+                      ? `${humanAsset.engineLabel} · ${humanAsset.actorNames.join(' & ')}`
+                      : humanActorCastBible
+                        ? `${humanActorCastBible.actors.map((a) => a.name).join(', ')} cast · Click AI Actors to generate scenes`
+                        : 'Realistic Human AI Video (FLUX.1-schnell + LTX-Video Free)'
+                    : videoStyle === 'character'
+                      ? charAsset
+                        ? charAsset.renderMode === 'threejs-3d-character'
+                          ? `${charAsset.engineLabel} · ${(charAsset.storyAction || 'acting').replace(/-/g, ' ')} · ${(charAsset.three3dSpec?.archetype || 'cinematic-studio').replace(/-/g, ' ')}`
+                          : `${charAsset.engineLabel} · Seed #${charAsset.seed} · ${charAsset.directorModelLabel}`
+                        : characterBible
+                          ? `${characterBible.name} locked (Seed #${characterBible.seed}) · Click 3D Cast to animate in 3D`
+                          : '3D Character Engine (Exact Face + Story Animation + 3D Worlds)'
+                      : videoStyle === 'animated'
+                        ? animAsset
+                          ? `${animAsset.engineLabel || 'Realistic 3D AI Video'} · ${animAsset.three3dSpec?.archetype || animAsset.motionStyle}`
+                          : '3D AI Video Engine (Wan 2.2 / FLUX / Three.js) · Click 3D AI Video'
+                        : `${bRollSource}${
+                            currentScene.visual.bRollMedia?.tertiaryImageUrl
+                              ? ' · 3-Shot Sequence'
+                              : currentScene.visual.bRollMedia?.secondaryImageUrl
+                                ? ' · 2-Shot Cut'
+                                : ''
+                          }`}
               </span>
             </div>
             <span className="font-mono text-[11px] text-slate-500 shrink-0">
               {aspectRatio} ({canvasWidth}×{canvasHeight}) · {langLabel} ·{' '}
-              {videoStyle === 'human-actors'
-                ? humanAsset?.framing || currentScene.visual.cameraMotion
-                : videoStyle === 'character'
-                  ? charAsset?.cameraShot || charAsset?.framing || currentScene.visual.cameraMotion
-                  : videoStyle === 'animated'
-                    ? animAsset?.three3dSpec?.cameraRig || animAsset?.motionStyle || 'dolly-in'
-                    : currentScene.visual.cameraMotion}
+              {videoStyle === 'cinema-webgl'
+                ? cinemaAsset?.spec.cameraPreset || 'low-wet-road-track'
+                : videoStyle === 'human-actors'
+                  ? humanAsset?.framing || currentScene.visual.cameraMotion
+                  : videoStyle === 'character'
+                    ? charAsset?.cameraShot || charAsset?.framing || currentScene.visual.cameraMotion
+                    : videoStyle === 'animated'
+                      ? animAsset?.three3dSpec?.cameraRig || animAsset?.motionStyle || 'dolly-in'
+                      : currentScene.visual.cameraMotion}
             </span>
           </div>
+          {videoStyle === 'cinema-webgl' && cinemaAsset?.directorNote && (
+            <p className="text-[11px] text-slate-500 truncate">
+              9-Pass Director: {cinemaAsset.directorNote}
+            </p>
+          )}
           {videoStyle === 'human-actors' && (humanAsset?.videoStatusNote || humanAsset?.directorNote) && (
             <p className="text-[11px] text-slate-500 truncate">
               {humanAsset.videoStatusNote || humanAsset.directorNote}

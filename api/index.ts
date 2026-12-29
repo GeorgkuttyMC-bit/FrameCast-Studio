@@ -366,6 +366,7 @@ export function createApiRouter(): Router {
         humanActorsEngine: process.env.HF_TOKEN?.trim()
           ? 'FLUX.1-schnell + Wan 2.2 / LTX-Video AI'
           : 'FLUX.1-schnell + LTX-Video Distilled (Free)',
+        cinemaWebglEngine: 'Three.js 9-Pass WebGL + Verlet + Motion Blur + Free Gemini',
       },
     });
   });
@@ -4930,6 +4931,363 @@ Return strict JSON:
           directorModelLabel: dirRes.modelLabel,
           isRealAiVideo,
           videoStatusNote,
+        },
+      });
+    } catch (err) {
+      const { status, message } = formatApiError(err);
+      res.status(status).json({ error: message });
+    }
+  });
+
+  // Cinema 3D Engine (6-Pass WebGL) Director Agent — Free Google Gemini models ONLY (never Claude)
+  router.post('/agents/direct-cinema-webgl-scene', async (req: Request, res: Response) => {
+    const ALLOWED_ENVS = new Set([
+      'rainy-highway-bus',
+      'night-city-avenue',
+      'misty-mountain-road',
+      'coastal-bridge-storm',
+      'neon-market-rain',
+      'rural-temple-lane',
+    ]);
+    const ALLOWED_TIMES = new Set(['night', 'blue-hour', 'rainy-dusk', 'dawn-mist']);
+    const ALLOWED_HEROES = new Set([
+      'vintage-bus',
+      'modern-coach',
+      'train-carriage',
+      'car-convoy',
+      'tram',
+      'pedestrian-lantern',
+    ]);
+    const ALLOWED_CAMERAS = new Set([
+      'low-wet-road-track',
+      'hero-front-3q',
+      'side-dolly-forest',
+      'rear-tail-lights',
+      'aerial-pullback',
+      'window-pass-by',
+    ]);
+
+    const sanitizeHex = (raw: unknown, fallback: string): string => {
+      const s = String(raw || '').trim();
+      return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : fallback;
+    };
+    const clampNum = (raw: unknown, min: number, max: number, fallback: number): number => {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, n));
+    };
+    const clampInt = (raw: unknown, min: number, max: number, fallback: number): number => {
+      return Math.round(clampNum(raw, min, max, fallback));
+    };
+
+    try {
+      const {
+        sceneTitle = '',
+        narration = '',
+        exactVisualSubject = '',
+        projectTitle = '',
+        sceneNumber = 1,
+        language = 'en',
+        totalScenes = 4,
+      } = (req.body || {}) as {
+        sceneTitle?: string;
+        narration?: string;
+        exactVisualSubject?: string;
+        projectTitle?: string;
+        sceneNumber?: number;
+        language?: string;
+        totalScenes?: number;
+      };
+
+      const safeTitle = String(sceneTitle || '').slice(0, 180).trim();
+      const safeNarration = String(narration || '').slice(0, 1200).trim();
+      const safeSubject = String(exactVisualSubject || '').slice(0, 260).trim();
+      const safeProject = String(projectTitle || '').slice(0, 160).trim();
+      const safeSceneNum = clampInt(sceneNumber, 1, 50, 1);
+      const safeTotal = clampInt(totalScenes, 1, 50, 4);
+
+      const defaultCameras = [
+        'low-wet-road-track',
+        'hero-front-3q',
+        'side-dolly-forest',
+        'rear-tail-lights',
+        'window-pass-by',
+        'aerial-pullback',
+      ];
+      const defaultCam = defaultCameras[(safeSceneNum - 1) % defaultCameras.length];
+
+      const buildFallbackSpec = () => {
+        const lower = `${safeTitle} ${safeNarration} ${safeSubject}`.toLowerCase();
+        const environment = /city|urban|street|traffic|tower|downtown|office|metro/.test(lower)
+          ? 'night-city-avenue'
+          : /mountain|hill|forest|ghat|mist|ridge|valley|woods|pine/.test(lower)
+            ? 'misty-mountain-road'
+            : /coast|bridge|sea|ocean|storm|river|harbor|port/.test(lower)
+              ? 'coastal-bridge-storm'
+              : /market|neon|shop|festival|bazaar|crowd|cafe/.test(lower)
+                ? 'neon-market-rain'
+                : /temple|village|rural|heritage|palace|lamp|epic|history|ancient/.test(lower)
+                  ? 'rural-temple-lane'
+                  : 'rainy-highway-bus';
+
+        const heroVehicleOrSubject = /train|rail|express|station|carriage/.test(lower)
+          ? 'train-carriage'
+          : /tram|trolley/.test(lower)
+            ? 'tram'
+            : /car|convoy|sedan|taxi|drive/.test(lower)
+              ? 'car-convoy'
+              : /walk|lantern|person|traveler|pilgrim|hero|alone/.test(lower)
+                ? 'pedestrian-lantern'
+                : /modern|coach|luxury|futur/.test(lower)
+                  ? 'modern-coach'
+                  : 'vintage-bus';
+
+        return {
+          environment,
+          timeOfDay: safeSceneNum === safeTotal ? 'dawn-mist' : 'night',
+          heroVehicleOrSubject,
+          instancing: { trees: 700, bushes: 1500, grassTufts: 5000 },
+          weather: {
+            rainIntensity: 0.78,
+            mistDensity: 0.58,
+            puddleCoverage: 0.68,
+            windStrength: 0.45,
+          },
+          lighting: {
+            lampColorHex: '#ffb566',
+            headlightColorHex: '#fff0cc',
+            tailLightHex: '#ff2b2b',
+            windowGlowHex: '#ffcb77',
+            skyTopHex: '#050b16',
+            skyHorizonHex: '#13243a',
+            fogHex: '#0d192a',
+            coolShadowHex: '#18324c',
+            warmHighlightHex: '#ffcf96',
+          },
+          cameraPreset: defaultCam,
+          seed: 1000 + safeSceneNum * 137,
+          physics: {
+            verletWindStrength: 0.68,
+            suspensionStiffness: 0.72,
+            motionBlurStrength: 0.62,
+          },
+          directorNote: `9-pass wet night ${environment.replace(/-/g, ' ')} featuring sculpted 3D ${heroVehicleOrSubject.replace(/-/g, ' ')}, Verlet physics mudflaps/cables/banners, mirrored puddle reflections, depth motion blur, and ACES grading.`,
+        };
+      };
+
+      let parsed: Record<string, unknown> | null = null;
+      let modelLabel = `Free Gemini (${PRIMARY_TEXT_MODEL})`;
+
+      try {
+        const prompt = `You are a photorealistic 3D WebGL cinematography director designing Scene ${safeSceneNum} of ${safeTotal} for a real-time 9-pass Three.js rendering engine.
+Project: "${safeProject || 'Untitled Film'}"
+Scene Title: "${safeTitle || `Scene ${safeSceneNum}`}"
+Visual Subject: "${safeSubject || safeTitle}"
+Narration (${String(language || 'en').slice(0, 10)}): "${safeNarration || safeTitle}"
+
+The 9 fixed engine passes are:
+1. Procedural instancing: roadside trees (up to 700), bushes (up to 1500), grass tufts (up to 5000) with varied size, rotation, tint.
+2. Real 3D models: beveled sculpted hero vehicle/subject with curved arches, interior seats/passengers, roof luggage, gooseneck lamps, tubular guardrails, and detailed environment landmarks.
+3. PBR textures: cracked asphalt, mud-splattered body, rusted steel, tire tread, bark/foliage with environment map.
+4. Verlet physics: real fixed-step Verlet cloth/chain simulation driving hanging mudflaps, swaying catenary power cables, roadside rain banners, roof tarp straps, and chassis suspension.
+5. Planar reflections: wet road with mirrored-camera render target — sharp in puddles, blurry on wet asphalt, stronger at low grazing angles.
+6. Emissive bloom: night/dusk emissive streetlamps, vehicle windows, headlights, tail lights with real lights beside them + selective UnrealBloomPass.
+7. Volumetric light: rain and mist with depth-buffer raymarched headlight and streetlamp beams illuminating raindrops inside the cones.
+8. Motion blur: depth-reprojected per-pixel camera & velocity motion blur ShaderPass giving smooth cinematic speed streaks.
+9. Colour grading: ACES tone mapping, cool shadows, warm highlights, soft vignette, light film grain.
+
+Choose the best setting, hero subject, camera preset, weather, physics tuning, and color palette to match the scene story. Keep instancing dense and rich (prefer 700 trees, 1500 bushes, 5000 grassTufts unless urban canyon warrants slightly fewer trees). Prefer night/blue-hour/rainy-dusk so emissive bloom, volumetric rain beams, and motion blur shine dramatically.
+Return STRICT JSON only.`;
+
+        const aiResp = await generateWithFreeTextModel(
+          (model, isFallback) => {
+            modelLabel = `Free Gemini (${model})`;
+            return {
+              model,
+              contents: prompt,
+              config: {
+                temperature: 0.55,
+                maxOutputTokens: 820,
+                responseMimeType: 'application/json',
+                ...(isFallback ? {} : { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }),
+                responseSchema: {
+                  type: Type.OBJECT,
+                  properties: {
+                    environment: {
+                      type: Type.STRING,
+                      enum: Array.from(ALLOWED_ENVS),
+                    },
+                    timeOfDay: {
+                      type: Type.STRING,
+                      enum: Array.from(ALLOWED_TIMES),
+                    },
+                    heroVehicleOrSubject: {
+                      type: Type.STRING,
+                      enum: Array.from(ALLOWED_HEROES),
+                    },
+                    cameraPreset: {
+                      type: Type.STRING,
+                      enum: Array.from(ALLOWED_CAMERAS),
+                    },
+                    instancing: {
+                      type: Type.OBJECT,
+                      properties: {
+                        trees: { type: Type.INTEGER },
+                        bushes: { type: Type.INTEGER },
+                        grassTufts: { type: Type.INTEGER },
+                      },
+                      required: ['trees', 'bushes', 'grassTufts'],
+                    },
+                    weather: {
+                      type: Type.OBJECT,
+                      properties: {
+                        rainIntensity: { type: Type.NUMBER },
+                        mistDensity: { type: Type.NUMBER },
+                        puddleCoverage: { type: Type.NUMBER },
+                        windStrength: { type: Type.NUMBER },
+                      },
+                      required: ['rainIntensity', 'mistDensity', 'puddleCoverage', 'windStrength'],
+                    },
+                    physics: {
+                      type: Type.OBJECT,
+                      properties: {
+                        verletWindStrength: { type: Type.NUMBER },
+                        suspensionStiffness: { type: Type.NUMBER },
+                        motionBlurStrength: { type: Type.NUMBER },
+                      },
+                      required: ['verletWindStrength', 'suspensionStiffness', 'motionBlurStrength'],
+                    },
+                    lighting: {
+                      type: Type.OBJECT,
+                      properties: {
+                        lampColorHex: { type: Type.STRING },
+                        headlightColorHex: { type: Type.STRING },
+                        tailLightHex: { type: Type.STRING },
+                        windowGlowHex: { type: Type.STRING },
+                        skyTopHex: { type: Type.STRING },
+                        skyHorizonHex: { type: Type.STRING },
+                        fogHex: { type: Type.STRING },
+                        coolShadowHex: { type: Type.STRING },
+                        warmHighlightHex: { type: Type.STRING },
+                      },
+                      required: [
+                        'lampColorHex',
+                        'headlightColorHex',
+                        'tailLightHex',
+                        'windowGlowHex',
+                        'skyTopHex',
+                        'skyHorizonHex',
+                        'fogHex',
+                        'coolShadowHex',
+                        'warmHighlightHex',
+                      ],
+                    },
+                    directorNote: { type: Type.STRING },
+                  },
+                  required: [
+                    'environment',
+                    'timeOfDay',
+                    'heroVehicleOrSubject',
+                    'cameraPreset',
+                    'instancing',
+                    'weather',
+                    'physics',
+                    'lighting',
+                    'directorNote',
+                  ],
+                },
+              },
+            };
+          },
+          { preferFastFirst: true, primaryTimeoutMs: 14000, fallbackTimeoutMs: 12000 }
+        );
+
+        const rawText = aiResp.text?.trim() || '';
+        if (rawText) {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        }
+      } catch {
+        modelLabel = 'Free Gemini Director (Fallback Preset)';
+      }
+
+      const fallback = buildFallbackSpec();
+      const rawInst = (parsed?.instancing || {}) as Record<string, unknown>;
+      const rawWeather = (parsed?.weather || {}) as Record<string, unknown>;
+      const rawPhysics = (parsed?.physics || {}) as Record<string, unknown>;
+      const rawLight = (parsed?.lighting || {}) as Record<string, unknown>;
+
+      const environment = ALLOWED_ENVS.has(String(parsed?.environment || ''))
+        ? String(parsed?.environment)
+        : fallback.environment;
+      const timeOfDay = ALLOWED_TIMES.has(String(parsed?.timeOfDay || ''))
+        ? String(parsed?.timeOfDay)
+        : fallback.timeOfDay;
+      const heroVehicleOrSubject = ALLOWED_HEROES.has(String(parsed?.heroVehicleOrSubject || ''))
+        ? String(parsed?.heroVehicleOrSubject)
+        : fallback.heroVehicleOrSubject;
+      const cameraPreset = ALLOWED_CAMERAS.has(String(parsed?.cameraPreset || ''))
+        ? String(parsed?.cameraPreset)
+        : fallback.cameraPreset;
+
+      const spec = {
+        environment,
+        timeOfDay,
+        heroVehicleOrSubject,
+        instancing: {
+          trees: clampInt(rawInst.trees, 120, 700, 700),
+          bushes: clampInt(rawInst.bushes, 250, 1500, 1500),
+          grassTufts: clampInt(rawInst.grassTufts, 800, 5000, 5000),
+        },
+        weather: {
+          rainIntensity: clampNum(rawWeather.rainIntensity, 0.25, 1, fallback.weather.rainIntensity),
+          mistDensity: clampNum(rawWeather.mistDensity, 0.15, 0.95, fallback.weather.mistDensity),
+          puddleCoverage: clampNum(rawWeather.puddleCoverage, 0.25, 0.95, fallback.weather.puddleCoverage),
+          windStrength: clampNum(rawWeather.windStrength, 0.1, 1, fallback.weather.windStrength),
+        },
+        physics: {
+          verletWindStrength: clampNum(rawPhysics.verletWindStrength, 0.15, 1, fallback.physics.verletWindStrength),
+          suspensionStiffness: clampNum(rawPhysics.suspensionStiffness, 0.25, 1, fallback.physics.suspensionStiffness),
+          motionBlurStrength: clampNum(rawPhysics.motionBlurStrength, 0.1, 1, fallback.physics.motionBlurStrength),
+        },
+        lighting: {
+          lampColorHex: sanitizeHex(rawLight.lampColorHex, fallback.lighting.lampColorHex),
+          headlightColorHex: sanitizeHex(rawLight.headlightColorHex, fallback.lighting.headlightColorHex),
+          tailLightHex: sanitizeHex(rawLight.tailLightHex, fallback.lighting.tailLightHex),
+          windowGlowHex: sanitizeHex(rawLight.windowGlowHex, fallback.lighting.windowGlowHex),
+          skyTopHex: sanitizeHex(rawLight.skyTopHex, fallback.lighting.skyTopHex),
+          skyHorizonHex: sanitizeHex(rawLight.skyHorizonHex, fallback.lighting.skyHorizonHex),
+          fogHex: sanitizeHex(rawLight.fogHex, fallback.lighting.fogHex),
+          coolShadowHex: sanitizeHex(rawLight.coolShadowHex, fallback.lighting.coolShadowHex),
+          warmHighlightHex: sanitizeHex(rawLight.warmHighlightHex, fallback.lighting.warmHighlightHex),
+        },
+        cameraPreset,
+        seed:
+          Math.abs(
+            `${safeProject}:${safeSceneNum}:${environment}:${heroVehicleOrSubject}`
+              .split('')
+              .reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 17)
+          ) % 999999,
+      };
+
+      const passSummary = [
+        `1. Procedural instancing: ${spec.instancing.trees} trees, ${spec.instancing.bushes.toLocaleString()} bushes, ${spec.instancing.grassTufts.toLocaleString()} grass tufts`,
+        '2. Real 3D models: sculpted beveled body, arches, interior seats, roof luggage & tubular gooseneck lamps',
+        '3. PBR textures: cracked asphalt, mud splatter, rusted steel, tire tread + env map',
+        '4. Verlet physics: swaying power cables, hanging mudflaps, flapping straps & suspension',
+        '5. Planar reflections: mirrored-camera wet road & rain-rippled puddles',
+        '6. Emissive bloom: lamps, windows & tail lights + UnrealBloomPass',
+        '7. Volumetric light: depth-buffer raymarched rain & mist beams',
+        '8. Motion blur: depth-reprojected velocity & radial camera smear',
+        '9. Colour grading: ACES tone map, cool shadows, warm highlights, vignette & grain',
+      ];
+
+      res.json({
+        cinemaWebglMedia: {
+          spec,
+          directorNote: String(parsed?.directorNote || fallback.directorNote).slice(0, 260),
+          directorModelLabel: modelLabel,
+          engineLabel: 'Three.js 9-Pass WebGL Cinema Engine',
+          passSummary,
         },
       });
     } catch (err) {

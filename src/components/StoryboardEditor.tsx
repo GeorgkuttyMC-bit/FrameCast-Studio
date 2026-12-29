@@ -1,4 +1,4 @@
-import { Clapperboard, Eye, Film, Layers, Loader2, RefreshCw, UserCheck, Volume2 } from 'lucide-react';
+import { Clapperboard, Eye, Film, Layers, Loader2, RefreshCw, Sparkles, UserCheck, Volume2 } from 'lucide-react';
 import { COLOR_GRADE_OPTIONS, OVERLAY_STYLE_OPTIONS } from '../data/presets';
 import {
   CameraMotionType,
@@ -6,6 +6,7 @@ import {
   CinemaOverlayStyle,
   isAnimatedSceneReady,
   isCharacterSceneReady,
+  isCinemaWebglSceneReady,
   isHumanActorSceneReady,
   StoryboardScene,
   VideoOutputStyle,
@@ -18,12 +19,14 @@ interface StoryboardEditorProps {
   animLoadingSceneId: string | null;
   charLoadingSceneId: string | null;
   humanActorLoadingSceneId: string | null;
+  cinemaWebglLoadingSceneId: string | null;
   onUpdateScene: (sceneId: string, patch: Partial<StoryboardScene>) => void;
   onRegenerateSceneVoice: (sceneId: string) => void;
   onRegenerateSceneBRoll: (sceneId: string) => void;
   onRegenerateSceneAnimation: (sceneId: string) => void;
   onRegenerateCharacterScene: (sceneId: string) => void;
   onRegenerateHumanActorScene: (sceneId: string) => void;
+  onRegenerateCinemaWebglScene: (sceneId: string) => void;
   onPreviewSceneInStudio: (index: number) => void;
   onGoToStudio: () => void;
 }
@@ -43,12 +46,14 @@ export function StoryboardEditor({
   animLoadingSceneId,
   charLoadingSceneId,
   humanActorLoadingSceneId,
+  cinemaWebglLoadingSceneId,
   onUpdateScene,
   onRegenerateSceneVoice,
   onRegenerateSceneBRoll,
   onRegenerateSceneAnimation,
   onRegenerateCharacterScene,
   onRegenerateHumanActorScene,
+  onRegenerateCinemaWebglScene,
   onPreviewSceneInStudio,
   onGoToStudio,
 }: StoryboardEditorProps) {
@@ -97,14 +102,17 @@ export function StoryboardEditor({
           const anim = scene.visual.animatedMedia;
           const charMedia = scene.visual.characterMedia;
           const humanMedia = scene.visual.humanActorMedia;
+          const cinemaMedia = scene.visual.cinemaWebglMedia;
           const isScouting = bRollLoadingSceneId === scene.id;
           const isAnimating = animLoadingSceneId === scene.id;
           const isCharShooting = charLoadingSceneId === scene.id;
           const isHumanShooting = humanActorLoadingSceneId === scene.id;
+          const isCinemaDirecting = cinemaWebglLoadingSceneId === scene.id;
           const thumbUrl = bRoll?.posterUrl || bRoll?.imageUrl;
           const showAnimPreview = videoStyle === 'animated' && isAnimatedSceneReady(anim);
           const showCharPreview = videoStyle === 'character' && isCharacterSceneReady(charMedia);
           const showHumanPreview = videoStyle === 'human-actors' && isHumanActorSceneReady(humanMedia);
+          const showCinemaPreview = videoStyle === 'cinema-webgl' && isCinemaWebglSceneReady(cinemaMedia);
 
           return (
             <article
@@ -216,6 +224,26 @@ export function StoryboardEditor({
                         : humanMedia
                           ? 'Re-Shoot Actor'
                           : 'Shoot AI Actor'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onRegenerateCinemaWebglScene(scene.id)}
+                    disabled={isCinemaDirecting}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 disabled:opacity-50 rounded-lg transition-colors"
+                  >
+                    {isCinemaDirecting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {isCinemaDirecting
+                        ? 'Directing 3D…'
+                        : cinemaMedia
+                          ? 'Re-Direct 3D'
+                          : 'Direct 3D'}
                     </span>
                   </button>
 
@@ -354,6 +382,24 @@ export function StoryboardEditor({
                           </span>
                         </div>
                       )
+                    ) : showCinemaPreview && cinemaMedia ? (
+                      <div
+                        className="w-full h-full flex flex-col items-center justify-center p-3 text-center gap-1"
+                        style={{
+                          background: `linear-gradient(155deg, ${cinemaMedia.spec.lighting.skyTopHex}, ${cinemaMedia.spec.lighting.skyHorizonHex} 58%, ${cinemaMedia.spec.lighting.fogHex})`,
+                        }}
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-300" />
+                        <span className="text-[11px] font-semibold text-white capitalize">
+                          {cinemaMedia.spec.environment.replace(/-/g, ' ')}
+                        </span>
+                        <span className="text-[10px] text-amber-100/85 capitalize">
+                          {cinemaMedia.spec.heroVehicleOrSubject.replace(/-/g, ' ')} · {cinemaMedia.spec.timeOfDay.replace(/-/g, ' ')}
+                        </span>
+                        <span className="text-[9px] font-mono text-white/75">
+                          {cinemaMedia.spec.instancing.trees}T · {cinemaMedia.spec.instancing.bushes.toLocaleString()}B · {cinemaMedia.spec.instancing.grassTufts.toLocaleString()}G
+                        </span>
+                      </div>
                     ) : thumbUrl ? (
                       <img
                         src={thumbUrl}
@@ -362,47 +408,51 @@ export function StoryboardEditor({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                        {videoStyle === 'character'
-                          ? 'Character Cast Shot'
-                          : videoStyle === 'animated'
-                            ? '3D AI Animated Scene'
-                            : 'HD Cinema Shot'}
+                        {videoStyle === 'cinema-webgl'
+                          ? '9-Pass WebGL Cinema Scene'
+                          : videoStyle === 'character'
+                            ? 'Character Cast Shot'
+                            : videoStyle === 'animated'
+                              ? '3D AI Animated Scene'
+                              : 'HD Cinema Shot'}
                       </div>
                     )}
                     <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/75 text-white rounded">
-                      {showHumanPreview && humanMedia
-                        ? humanMedia.renderMode === 'ltx-i2v-video' || humanMedia.renderMode === 'ltx-t2v-video'
-                          ? humanMedia.identityLocked
-                            ? 'FACE LOCKED · LTX I2V'
-                            : 'LTX AI VIDEO'
-                          : humanMedia.renderMode === 'wan22-i2v-video'
+                      {showCinemaPreview
+                        ? '9-PASS WEBGL'
+                        : showHumanPreview && humanMedia
+                          ? humanMedia.renderMode === 'ltx-i2v-video' || humanMedia.renderMode === 'ltx-t2v-video'
                             ? humanMedia.identityLocked
-                              ? 'FACE LOCKED · WAN 2.2'
-                              : 'WAN 2.2 VIDEO'
-                            : humanMedia.identityLocked
-                              ? 'FACE LOCKED · 2-SHOT'
-                              : 'FLUX 2-SHOT'
-                        : showCharPreview && charMedia
-                          ? charMedia.renderMode === 'threejs-3d-character'
-                            ? `3D CHARACTER · ${(charMedia.storyAction || 'acting').replace(/-/g, ' ').toUpperCase()}`
-                            : charMedia.renderMode === 'wan-flf-video'
-                              ? 'WAN FLF VIDEO'
-                              : charMedia.renderMode === 'wan22-i2v-video' || charMedia.renderMode === 'kontext-wan-video' || charMedia.renderMode === 'pulid-wan-video'
-                                ? 'WAN 2.2 VIDEO'
-                                : charMedia.renderMode === 'wan21-i2v-video'
-                                  ? 'WAN 2.1 VIDEO'
-                                  : charMedia.renderMode === 'ltx-i2v-video'
-                                    ? 'LTX AI VIDEO'
-                                    : `CAST · #${charMedia.seed}`
-                          : showAnimPreview
-                            ? anim?.renderMode === 'wan-video'
-                              ? 'WAN 3D AI VIDEO'
-                              : anim?.renderMode === 'cgi-3d-depth'
-                                ? '3D CGI DEPTH'
-                                : 'THREE.JS 3D PBR'
-                            : bRoll?.mediaKind === 'video'
-                              ? 'HD VIDEO'
-                              : 'HD PHOTO'}
+                              ? 'FACE LOCKED · LTX I2V'
+                              : 'LTX AI VIDEO'
+                            : humanMedia.renderMode === 'wan22-i2v-video'
+                              ? humanMedia.identityLocked
+                                ? 'FACE LOCKED · WAN 2.2'
+                                : 'WAN 2.2 VIDEO'
+                              : humanMedia.identityLocked
+                                ? 'FACE LOCKED · 2-SHOT'
+                                : 'FLUX 2-SHOT'
+                          : showCharPreview && charMedia
+                            ? charMedia.renderMode === 'threejs-3d-character'
+                              ? `3D CHARACTER · ${(charMedia.storyAction || 'acting').replace(/-/g, ' ').toUpperCase()}`
+                              : charMedia.renderMode === 'wan-flf-video'
+                                ? 'WAN FLF VIDEO'
+                                : charMedia.renderMode === 'wan22-i2v-video' || charMedia.renderMode === 'kontext-wan-video' || charMedia.renderMode === 'pulid-wan-video'
+                                  ? 'WAN 2.2 VIDEO'
+                                  : charMedia.renderMode === 'wan21-i2v-video'
+                                    ? 'WAN 2.1 VIDEO'
+                                    : charMedia.renderMode === 'ltx-i2v-video'
+                                      ? 'LTX AI VIDEO'
+                                      : `CAST · #${charMedia.seed}`
+                            : showAnimPreview
+                              ? anim?.renderMode === 'wan-video'
+                                ? 'WAN 3D AI VIDEO'
+                                : anim?.renderMode === 'cgi-3d-depth'
+                                  ? '3D CGI DEPTH'
+                                  : 'THREE.JS 3D PBR'
+                              : bRoll?.mediaKind === 'video'
+                                ? 'HD VIDEO'
+                                : 'HD PHOTO'}
                     </span>
                   </div>
 

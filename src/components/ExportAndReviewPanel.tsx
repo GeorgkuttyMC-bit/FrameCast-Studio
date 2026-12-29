@@ -7,6 +7,7 @@ import {
   Layers,
   Loader2,
   RefreshCw,
+  Sparkles,
   UserCheck,
   Wrench,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import {
   HumanActorCastBible,
   isAnimatedSceneReady,
   isCharacterSceneReady,
+  isCinemaWebglSceneReady,
   isHumanActorSceneReady,
   QualityCheckItem,
   QualityReviewResult,
@@ -45,6 +47,9 @@ interface ExportAndReviewPanelProps {
   isGeneratingHumanActors: boolean;
   humanActorsProgressText: string | null;
   onGenerateHumanActorVideo: () => void;
+  isGeneratingCinemaWebgl: boolean;
+  cinemaWebglProgressText: string | null;
+  onGenerateCinemaWebglVideo: () => void;
   qualityReview: QualityReviewResult | null;
   isReviewLoading: boolean;
   isApplyingQualityFixes: boolean;
@@ -87,6 +92,9 @@ export function ExportAndReviewPanel({
   isGeneratingHumanActors,
   humanActorsProgressText,
   onGenerateHumanActorVideo,
+  isGeneratingCinemaWebgl,
+  cinemaWebglProgressText,
+  onGenerateCinemaWebglVideo,
   qualityReview,
   isReviewLoading,
   isApplyingQualityFixes,
@@ -143,7 +151,15 @@ export function ExportAndReviewPanel({
     isHumanActorSceneReady(s.visual.humanActorMedia)
   ).length;
   const allHumanActorsReady = humanActorsReadyCount === scenes.length && scenes.length > 0;
-  const isBusy = isGeneratingAnimation || isGeneratingCharacters || isGeneratingHumanActors;
+  const cinemaWebglReadyCount = scenes.filter((s) =>
+    isCinemaWebglSceneReady(s.visual.cinemaWebglMedia)
+  ).length;
+  const allCinemaWebglReady = cinemaWebglReadyCount === scenes.length && scenes.length > 0;
+  const isBusy =
+    isGeneratingAnimation ||
+    isGeneratingCharacters ||
+    isGeneratingHumanActors ||
+    isGeneratingCinemaWebgl;
   const isExporting = Boolean(exportProgress && exportProgress.phase !== 'done');
   const safeFileSlug = (projectTitle || 'framecast-cinema')
     .toLowerCase()
@@ -158,7 +174,7 @@ export function ExportAndReviewPanel({
             Output Video Generator, Quality Review & MP4 Export
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Export as Realistic HD Cinema, Realistic 3D Animated (Wan / FLUX / PBR), or Character-Consistent Video (NVIDIA Nemotron 3 + Kontext / PuLID + Wan).
+            Export as Realistic HD Cinema, 3D Animated, Character-Consistent, AI Actors, or 9-Pass Three.js WebGL Cinema (Free Google Gemini Director).
           </p>
         </div>
 
@@ -168,7 +184,9 @@ export function ExportAndReviewPanel({
           disabled={isExporting || isBusy}
           className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
         >
-          {videoStyle === 'human-actors' ? (
+          {videoStyle === 'cinema-webgl' ? (
+            <Sparkles className="w-4 h-4" />
+          ) : videoStyle === 'human-actors' ? (
             <Clapperboard className="w-4 h-4" />
           ) : videoStyle === 'character' ? (
             <UserCheck className="w-4 h-4" />
@@ -180,18 +198,20 @@ export function ExportAndReviewPanel({
           <span>
             {isExporting
               ? 'Assembling MP4…'
-              : videoStyle === 'human-actors'
-                ? 'Render & Export AI Actors MP4'
-                : videoStyle === 'character'
-                  ? 'Render & Export Character MP4'
-                  : videoStyle === 'animated'
-                    ? 'Render & Export Animated MP4'
-                    : 'Render & Export Realistic MP4'}
+              : videoStyle === 'cinema-webgl'
+                ? 'Render & Export Cinema 3D MP4'
+                : videoStyle === 'human-actors'
+                  ? 'Render & Export AI Actors MP4'
+                  : videoStyle === 'character'
+                    ? 'Render & Export Character MP4'
+                    : videoStyle === 'animated'
+                      ? 'Render & Export Animated MP4'
+                      : 'Render & Export Realistic MP4'}
           </span>
         </button>
       </div>
 
-      {/* Quad Output Video Options */}
+      {/* Output Video Options (5 Engines) */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* Option 1: Realistic HD Cinema Video */}
         <div
@@ -630,6 +650,143 @@ export function ExportAndReviewPanel({
             </div>
           </div>
         </div>
+        {/* Option 5: Cinema 3D Engine · 9-Pass WebGL (Free Google Gemini Director) */}
+        <div
+          onClick={() => onVideoStyleChange('cinema-webgl')}
+          className={`md:col-span-2 rounded-xl border p-5 space-y-4 cursor-pointer transition-colors ${
+            videoStyle === 'cinema-webgl'
+              ? 'border-amber-600 bg-amber-50/30 ring-1 ring-amber-600/20'
+              : 'border-slate-200 bg-white hover:border-slate-300'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div
+                className={`p-2 rounded-lg shrink-0 ${
+                  videoStyle === 'cinema-webgl'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Option 5 · Cinema 3D Engine · 9-Pass WebGL MP4 (Free Google Gemini Director)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  Real-time photorealistic 9-pass Three.js rendering directed solely by free Google Gemini models (no Claude, zero external 404 assets): instanced roadside forest, sculpted 3D models, PBR maps, live Verlet physics, mirrored planar reflections, emissive bloom, depth-buffer volumetric light, velocity motion blur, and ACES colour grading.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`font-mono text-[11px] px-2 py-0.5 rounded border shrink-0 ${
+                allCinemaWebglReady
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                  : 'text-slate-600 bg-white border-slate-200'
+              }`}
+            >
+              {cinemaWebglReadyCount}/{scenes.length} directed
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-3 gap-2 text-[10px] text-slate-700">
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">1.</span> Procedural instancing
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">2.</span> Real 3D models
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">3.</span> PBR textures
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">4.</span> Verlet physics
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">5.</span> Planar reflections
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">6.</span> Emissive bloom
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">7.</span> Volumetric light
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">8.</span> Motion blur
+            </div>
+            <div className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
+              <span className="font-mono font-semibold text-amber-700">9.</span> Colour grading
+            </div>
+          </div>
+
+          {isGeneratingCinemaWebgl && cinemaWebglProgressText && (
+            <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="truncate">{cinemaWebglProgressText}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <span className="text-[11px] text-slate-500">
+              Free Google Gemini Director · Procedural PBR · Zero External Assets
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {allCinemaWebglReady ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onGenerateCinemaWebglVideo();
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isGeneratingCinemaWebgl ? 'animate-spin' : ''}`}
+                    />
+                    <span>Re-Direct 3D</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onVideoStyleChange('cinema-webgl');
+                      onRenderFinalVideo('cinema-webgl');
+                    }}
+                    disabled={isBusy || isExporting}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Render Cinema 3D MP4</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onGenerateCinemaWebglVideo();
+                  }}
+                  disabled={isBusy || isExporting}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  {isGeneratingCinemaWebgl ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {isGeneratingCinemaWebgl
+                      ? 'Directing 9-Pass Scenes…'
+                      : 'Direct Cinema 3D Scenes'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Production Specification Summary Strip */}
@@ -640,13 +797,15 @@ export function ExportAndReviewPanel({
             {getVideoDimensions(aspectRatio).width} × {getVideoDimensions(aspectRatio).height}
           </div>
           <div className="text-xs text-slate-500 mt-0.5">
-            {videoStyle === 'human-actors'
-              ? 'Realistic Human AI Actors · 30 fps'
-              : videoStyle === 'character'
-                ? 'Consistent Characters · 30 fps'
-                : videoStyle === 'animated'
-                  ? 'Realistic 3D Animated · 30 fps'
-                  : 'Realistic HD Cinema · 30 fps'}
+            {videoStyle === 'cinema-webgl'
+              ? '9-Pass WebGL Cinema 3D · 30 fps'
+              : videoStyle === 'human-actors'
+                ? 'Realistic Human AI Actors · 30 fps'
+                : videoStyle === 'character'
+                  ? 'Consistent Characters · 30 fps'
+                  : videoStyle === 'animated'
+                    ? 'Realistic 3D Animated · 30 fps'
+                    : 'Realistic HD Cinema · 30 fps'}
           </div>
         </div>
 
@@ -686,13 +845,15 @@ export function ExportAndReviewPanel({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                {exportedVideo?.videoStyle === 'human-actors'
-                  ? 'Realistic Human AI Actors Video Output (MP4)'
-                  : exportedVideo?.videoStyle === 'character'
-                    ? 'Character-Consistent Video Output (MP4)'
-                    : exportedVideo?.videoStyle === 'animated'
-                      ? 'Realistic 3D Animated Video Output (MP4)'
-                      : 'Realistic Cinema Video Output (MP4)'}
+                {exportedVideo?.videoStyle === 'cinema-webgl'
+                  ? '9-Pass WebGL Cinema 3D Video Output (MP4)'
+                  : exportedVideo?.videoStyle === 'human-actors'
+                    ? 'Realistic Human AI Actors Video Output (MP4)'
+                    : exportedVideo?.videoStyle === 'character'
+                      ? 'Character-Consistent Video Output (MP4)'
+                      : exportedVideo?.videoStyle === 'animated'
+                        ? 'Realistic 3D Animated Video Output (MP4)'
+                        : 'Realistic Cinema Video Output (MP4)'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {exportProgress?.message || 'Rendered MP4 video ready for playback and download.'}
@@ -707,13 +868,15 @@ export function ExportAndReviewPanel({
                 <Download className="w-4 h-4" />
                 <span>
                   Download{' '}
-                  {exportedVideo.videoStyle === 'human-actors'
-                    ? 'AI Actors'
-                    : exportedVideo.videoStyle === 'character'
-                      ? 'Character'
-                      : exportedVideo.videoStyle === 'animated'
-                        ? '3D Animated'
-                        : 'Cinema'}{' '}
+                  {exportedVideo.videoStyle === 'cinema-webgl'
+                    ? 'Cinema 3D'
+                    : exportedVideo.videoStyle === 'human-actors'
+                      ? 'AI Actors'
+                      : exportedVideo.videoStyle === 'character'
+                        ? 'Character'
+                        : exportedVideo.videoStyle === 'animated'
+                          ? '3D Animated'
+                          : 'Cinema'}{' '}
                   MP4 ({formatBytes(exportedVideo.sizeBytes)})
                 </span>
               </a>
@@ -748,13 +911,15 @@ export function ExportAndReviewPanel({
               </div>
               <div className="text-xs text-slate-500">
                 Style:{' '}
-                {exportedVideo.videoStyle === 'human-actors'
-                  ? 'Realistic Human AI Actors (FLUX.1-schnell + LTX-Video Free)'
-                  : exportedVideo.videoStyle === 'character'
-                    ? 'Realistic Characters (Nemotron 3 + Kontext/PuLID + Wan)'
-                    : exportedVideo.videoStyle === 'animated'
-                      ? 'Realistic 3D Animated (Wan / CGI / PBR)'
-                      : 'Realistic HD Cinema'}{' '}
+                {exportedVideo.videoStyle === 'cinema-webgl'
+                  ? 'Cinema 3D Engine · 9-Pass Three.js WebGL (Free Gemini Director)'
+                  : exportedVideo.videoStyle === 'human-actors'
+                    ? 'Realistic Human AI Actors (FLUX.1-schnell + LTX-Video Free)'
+                    : exportedVideo.videoStyle === 'character'
+                      ? 'Realistic Characters (Nemotron 3 + Kontext/PuLID + Wan)'
+                      : exportedVideo.videoStyle === 'animated'
+                        ? 'Realistic 3D Animated (Wan / CGI / PBR)'
+                        : 'Realistic HD Cinema'}{' '}
                 · Format: {exportedVideo.mimeType} (.mp4) · Size:{' '}
                 {formatBytes(exportedVideo.sizeBytes)} · {exportedVideo.encoderLabel}
               </div>

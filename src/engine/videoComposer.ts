@@ -392,13 +392,15 @@ async function encodeInstagramWebCodecsMp4(params: {
       const sceneDur = sceneDurations[sceneIdx];
       const sceneFrames = Math.max(1, Math.round(sceneDur * FPS));
       const activeSceneVideo =
-        videoStyle === 'human-actors'
-          ? media?.humanActorVideo || null
-          : videoStyle === 'character'
-            ? media?.charVideo || null
-            : videoStyle === 'animated'
-              ? media?.animWanVideo || null
-              : media?.video || null;
+        videoStyle === 'cinema-webgl'
+          ? null
+          : videoStyle === 'human-actors'
+            ? media?.humanActorVideo || null
+            : videoStyle === 'character'
+              ? media?.charVideo || null
+              : videoStyle === 'animated'
+                ? media?.animWanVideo || null
+                : media?.video || null;
       const hasLiveVideo =
         Boolean(activeSceneVideo) &&
         (activeSceneVideo?.readyState ?? 0) >= 2 &&
@@ -629,11 +631,13 @@ export async function exportFullVideo(options: {
       phase: 'preparing',
       percent: 6,
       message:
-        videoStyle === 'human-actors'
-          ? 'Loading AI-generated realistic human actor videos, keyframes, and narration audio…'
-          : videoStyle === 'animated'
-            ? 'Loading 3D animated Wan clips, CGI keyframes, and narration audio…'
-            : 'Loading realistic HD footage, montage shots, and narration audio…',
+        videoStyle === 'cinema-webgl'
+          ? 'Preparing 9-pass Three.js WebGL cinema scene & narration audio…'
+          : videoStyle === 'human-actors'
+            ? 'Loading AI-generated realistic human actor videos, keyframes, and narration audio…'
+            : videoStyle === 'animated'
+              ? 'Loading 3D animated Wan clips, CGI keyframes, and narration audio…'
+              : 'Loading realistic HD footage, montage shots, and narration audio…',
     });
 
   const audioCtx = new AudioContext();
@@ -757,13 +761,15 @@ export async function exportFullVideo(options: {
       .replace(/^-|-$/g, '')
       .slice(0, 42) || 'framecast-cinema';
   const styleSuffix =
-    videoStyle === 'human-actors'
-      ? '-ai-actors'
-      : videoStyle === 'character'
-        ? '-character-consistent'
-        : videoStyle === 'animated'
-          ? '-3d-animated'
-          : '';
+    videoStyle === 'cinema-webgl'
+      ? '-cinema-3d'
+      : videoStyle === 'human-actors'
+        ? '-ai-actors'
+        : videoStyle === 'character'
+          ? '-character-consistent'
+          : videoStyle === 'animated'
+            ? '-3d-animated'
+            : '';
   const mp4FileName = `${safeSlug}${styleSuffix}-${aspectRatio.replace(':', 'x')}.mp4`;
 
   const releaseLoadedVideos = () => {
@@ -811,9 +817,11 @@ export async function exportFullVideo(options: {
       phase: 'done',
       percent: 100,
       message:
-        videoStyle === 'animated'
-          ? 'Instagram-ready Animated MP4 (H.264 + AAC-LC) ready for download.'
-          : 'Instagram-ready Cinema MP4 (H.264 + AAC-LC) ready for download.',
+        videoStyle === 'cinema-webgl'
+          ? 'Instagram-ready 9-Pass Cinema 3D MP4 (H.264 + AAC-LC) ready for download.'
+          : videoStyle === 'animated'
+            ? 'Instagram-ready Animated MP4 (H.264 + AAC-LC) ready for download.'
+            : 'Instagram-ready Cinema MP4 (H.264 + AAC-LC) ready for download.',
     });
 
     return {
@@ -937,13 +945,15 @@ export async function exportFullVideo(options: {
           loadedMedia[activePlayingVideoIdx]?.humanActorVideo?.pause();
         }
         const nextVid =
-          videoStyle === 'human-actors'
-            ? loadedMedia[sceneIdx]?.humanActorVideo
-            : videoStyle === 'character'
-              ? loadedMedia[sceneIdx]?.charVideo
-              : videoStyle === 'animated'
-                ? loadedMedia[sceneIdx]?.animWanVideo
-                : loadedMedia[sceneIdx]?.video;
+          videoStyle === 'cinema-webgl'
+            ? null
+            : videoStyle === 'human-actors'
+              ? loadedMedia[sceneIdx]?.humanActorVideo
+              : videoStyle === 'character'
+                ? loadedMedia[sceneIdx]?.charVideo
+                : videoStyle === 'animated'
+                  ? loadedMedia[sceneIdx]?.animWanVideo
+                  : loadedMedia[sceneIdx]?.video;
         if (nextVid) {
           nextVid.currentTime = 0;
           nextVid.play().catch(() => {});

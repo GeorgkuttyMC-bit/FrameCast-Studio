@@ -1,6 +1,6 @@
 export type WorkspaceTab = 'studio' | 'pipeline' | 'storyboard' | 'export';
 
-export type VideoOutputStyle = 'realistic' | 'animated' | 'character' | 'human-actors';
+export type VideoOutputStyle = 'realistic' | 'animated' | 'character' | 'human-actors' | 'cinema-webgl';
 
 export type VideoAspectRatio = '16:9' | '9:16' | '1:1' | '4:5';
 
@@ -437,6 +437,80 @@ export function isHumanActorSceneReady(asset?: HumanActorSceneAsset): boolean {
   );
 }
 
+export type CinemaWebglEnvironment =
+  | 'rainy-highway-bus'
+  | 'night-city-avenue'
+  | 'misty-mountain-road'
+  | 'coastal-bridge-storm'
+  | 'neon-market-rain'
+  | 'rural-temple-lane';
+
+export type CinemaWebglTimeOfDay = 'night' | 'blue-hour' | 'rainy-dusk' | 'dawn-mist';
+
+export type CinemaWebglHeroType =
+  | 'vintage-bus'
+  | 'modern-coach'
+  | 'train-carriage'
+  | 'car-convoy'
+  | 'tram'
+  | 'pedestrian-lantern';
+
+export type CinemaWebglCameraPreset =
+  | 'low-wet-road-track'
+  | 'hero-front-3q'
+  | 'side-dolly-forest'
+  | 'rear-tail-lights'
+  | 'aerial-pullback'
+  | 'window-pass-by';
+
+export interface CinemaWebglSceneSpec {
+  environment: CinemaWebglEnvironment;
+  timeOfDay: CinemaWebglTimeOfDay;
+  heroVehicleOrSubject: CinemaWebglHeroType;
+  instancing: {
+    trees: number;
+    bushes: number;
+    grassTufts: number;
+  };
+  weather: {
+    rainIntensity: number;
+    mistDensity: number;
+    puddleCoverage: number;
+    windStrength: number;
+  };
+  lighting: {
+    lampColorHex: string;
+    headlightColorHex: string;
+    tailLightHex: string;
+    windowGlowHex: string;
+    skyTopHex: string;
+    skyHorizonHex: string;
+    fogHex: string;
+    coolShadowHex: string;
+    warmHighlightHex: string;
+  };
+  cameraPreset: CinemaWebglCameraPreset;
+  seed: number;
+  physics?: {
+    verletWindStrength: number;
+    suspensionStiffness: number;
+    motionBlurStrength: number;
+  };
+}
+
+export interface CinemaWebglSceneAsset {
+  spec: CinemaWebglSceneSpec;
+  directorNote: string;
+  directorModelLabel: string;
+  engineLabel: string;
+  passSummary: string[];
+  loading?: boolean;
+}
+
+export function isCinemaWebglSceneReady(asset?: CinemaWebglSceneAsset): boolean {
+  return Boolean(asset && !asset.loading && asset.spec && asset.spec.environment);
+}
+
 export interface SceneVisualAsset {
   overlayStyle: CinemaOverlayStyle;
   colorGrade: CinemaColorGrade;
@@ -458,6 +532,7 @@ export interface SceneVisualAsset {
   animatedMedia?: AnimatedSceneAsset;
   characterMedia?: CharacterSceneAsset;
   humanActorMedia?: HumanActorSceneAsset;
+  cinemaWebglMedia?: CinemaWebglSceneAsset;
 }
 
 export interface StoryboardScene {

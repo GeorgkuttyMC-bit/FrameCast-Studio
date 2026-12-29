@@ -23,12 +23,14 @@ import {
   CharacterSceneAsset,
   CinemaColorGrade,
   CinemaOverlayStyle,
+  CinemaWebglSceneAsset,
   ContentAnalysisResult,
   getVideoDimensions,
   HumanActorCastBible,
   HumanActorSceneAsset,
   isAnimatedSceneReady,
   isCharacterSceneReady,
+  isCinemaWebglSceneReady,
   isHumanActorSceneReady,
   QualityCheckItem,
   QualityReviewResult,
@@ -220,6 +222,11 @@ export default function App() {
   const [humanActorsProgressText, setHumanActorsProgressText] = useState<string | null>(null);
   const [humanActorLoadingSceneId, setHumanActorLoadingSceneId] = useState<string | null>(null);
 
+  // Cinema 3D Engine (9-Pass Three.js WebGL + Free Google Gemini Director) state
+  const [isGeneratingCinemaWebgl, setIsGeneratingCinemaWebgl] = useState(false);
+  const [cinemaWebglProgressText, setCinemaWebglProgressText] = useState<string | null>(null);
+  const [cinemaWebglLoadingSceneId, setCinemaWebglLoadingSceneId] = useState<string | null>(null);
+
   // Quality review & export state
   const [qualityReview, setQualityReview] = useState<QualityReviewResult | null>(null);
   const [isReviewLoading, setIsReviewLoading] = useState(false);
@@ -375,6 +382,15 @@ export default function App() {
             detail: 'Builds a locked character bible & shoots every scene with the same face, hair, and wardrobe.',
           };
         }
+        if (s.id === 'visual-assets' && videoStyle === 'cinema-webgl') {
+          return {
+            ...s,
+            label: '4A. Cinema 3D WebGL Director',
+            agentGroup: '9-Pass Three.js Engine + Free Gemini',
+            modelLabel: 'Free Google Gemini Director + Three.js WebGL',
+            detail: 'Directs 9-pass photorealistic scenes (instancing, real 3D models, PBR maps, Verlet physics, planar reflections, bloom, volumetric light, motion blur, ACES colour grading).',
+          };
+        }
         return s;
       })
     );
@@ -489,13 +505,15 @@ export default function App() {
       updateStage('visual-assets', {
         status: 'running',
         detail:
-          videoStyle === 'human-actors'
-            ? `Casting realistic human actors & filming ${initialScenes.length} live-action AI video scenes (FLUX.1 + LTX-Video)…`
-            : videoStyle === 'character'
-              ? `NVIDIA Nemotron 3 casting locked Character Bible & shooting ${initialScenes.length} consistent character scenes…`
-              : videoStyle === 'animated'
-                ? `AI Animation Director rendering ${initialScenes.length} realistic 3D animated scenes…`
-                : `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
+          videoStyle === 'cinema-webgl'
+            ? `Free Google Gemini directing ${initialScenes.length} 9-Pass Three.js WebGL scenes…`
+            : videoStyle === 'human-actors'
+              ? `Casting realistic human actors & filming ${initialScenes.length} live-action AI video scenes (FLUX.1 + LTX-Video)…`
+              : videoStyle === 'character'
+                ? `NVIDIA Nemotron 3 casting locked Character Bible & shooting ${initialScenes.length} consistent character scenes…`
+                : videoStyle === 'animated'
+                  ? `AI Animation Director rendering ${initialScenes.length} realistic 3D animated scenes…`
+                  : `AI Visual Curator scouting & verifying exact-match HD shots across Wikipedia, Openverse, Wikimedia & NASA for ${initialScenes.length} scenes…`,
       });
 
       const t4Voice = performance.now();
@@ -610,6 +628,50 @@ export default function App() {
       };
 
       const footagePromise = (async () => {
+        if (videoStyle === 'cinema-webgl') {
+          let directedDone = 0;
+          for (let i = 0; i < sceneDrafts.length; i++) {
+            const cur = sceneDrafts[i];
+            try {
+              const res = await postJson<{ cinemaWebglMedia: CinemaWebglSceneAsset }>(
+                '/api/agents/direct-cinema-webgl-scene',
+                {
+                  sceneTitle: cur.title,
+                  narration: cur.narration,
+                  exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+                  projectTitle: analysisRes.projectTitle,
+                  sceneNumber: cur.sceneNumber,
+                  language,
+                  totalScenes: sceneDrafts.length,
+                }
+              );
+              if (res.cinemaWebglMedia) {
+                sceneDrafts[i] = {
+                  ...cur,
+                  visual: {
+                    ...cur.visual,
+                    cinemaWebglMedia: { ...res.cinemaWebglMedia, loading: false },
+                  },
+                };
+              }
+            } catch {
+              // Scene will still render with default 9-pass rainy-highway-bus preset
+            }
+            directedDone += 1;
+            hdVideoHits += 1;
+            setScenes([...sceneDrafts]);
+            updateStage('visual-assets', {
+              status: 'running',
+              detail: `Directed ${directedDone}/${sceneDrafts.length} 9-Pass WebGL Cinema scenes (Free Gemini)…`,
+            });
+          }
+          updateStage('visual-assets', {
+            status: 'done',
+            durationMs: Math.round(performance.now() - t4Footage),
+            detail: `Directed ${sceneDrafts.length} 9-Pass Three.js WebGL cinema scenes (instancing + real 3D + PBR + Verlet + reflections + bloom + volumetric + motion blur + ACES).`,
+          });
+          return;
+        }
         if (videoStyle === 'human-actors') {
           let activeCast: HumanActorCastBible = humanActorCastBible && humanActorCastBible.sceneAssignments?.length
             ? humanActorCastBible
@@ -1485,7 +1547,100 @@ export default function App() {
     }
   };
 
-  // Full HD Video Render + Instagram-Ready MP4 Export (Realistic HD Cinema, 3D AI Animated, or Consistent Character Video)
+  const generateCinemaWebglScenesForList = async (
+    targetScenes: StoryboardScene[]
+  ): Promise<StoryboardScene[]> => {
+    setIsGeneratingCinemaWebgl(true);
+    const working = [...targetScenes];
+    try {
+      for (let i = 0; i < working.length; i++) {
+        const cur = working[i];
+        setCinemaWebglProgressText(
+          `Directing Scene ${i + 1}/${working.length} for 9-Pass WebGL Engine (Free Google Gemini)…`
+        );
+        try {
+          const res = await postJson<{ cinemaWebglMedia: CinemaWebglSceneAsset }>(
+            '/api/agents/direct-cinema-webgl-scene',
+            {
+              sceneTitle: cur.title,
+              narration: cur.narration,
+              exactVisualSubject: cur.visual.exactVisualSubject || cur.title,
+              projectTitle: analysis?.projectTitle || 'FrameCast Cinema',
+              sceneNumber: cur.sceneNumber,
+              language,
+              totalScenes: working.length,
+            }
+          );
+          if (res.cinemaWebglMedia) {
+            working[i] = {
+              ...cur,
+              visual: {
+                ...cur.visual,
+                cinemaWebglMedia: { ...res.cinemaWebglMedia, loading: false },
+              },
+            };
+            setScenes([...working]);
+          }
+        } catch {
+          // Renderer falls back to default 9-pass spec if one call fails
+        }
+      }
+    } finally {
+      setIsGeneratingCinemaWebgl(false);
+      setCinemaWebglProgressText(null);
+    }
+    return working;
+  };
+
+  const handleGenerateCinemaWebglVideo = async () => {
+    if (scenes.length === 0 || isGeneratingCinemaWebgl) return;
+    setVideoStyle('cinema-webgl');
+    setExportError(null);
+    await generateCinemaWebglScenesForList(scenes);
+  };
+
+  const handleRegenerateCinemaWebglScene = async (sceneId: string) => {
+    const idx = scenes.findIndex((s) => s.id === sceneId);
+    if (idx < 0) return;
+    const target = scenes[idx];
+    setCinemaWebglLoadingSceneId(sceneId);
+    try {
+      const res = await postJson<{ cinemaWebglMedia: CinemaWebglSceneAsset }>(
+        '/api/agents/direct-cinema-webgl-scene',
+        {
+          sceneTitle: target.title,
+          narration: target.narration,
+          exactVisualSubject: target.visual.exactVisualSubject || target.title,
+          projectTitle: analysis?.projectTitle || 'FrameCast Cinema',
+          sceneNumber: target.sceneNumber,
+          language,
+          totalScenes: scenes.length,
+        }
+      );
+      if (res.cinemaWebglMedia) {
+        setScenes((prev) =>
+          prev.map((s) =>
+            s.id === sceneId
+              ? {
+                  ...s,
+                  visual: {
+                    ...s.visual,
+                    cinemaWebglMedia: { ...res.cinemaWebglMedia, loading: false },
+                  },
+                }
+              : s
+          )
+        );
+        setVideoStyle('cinema-webgl');
+      }
+    } catch {
+      // Keep current scene spec if re-direct fails
+    } finally {
+      setCinemaWebglLoadingSceneId(null);
+    }
+  };
+
+  // Full HD Video Render + Instagram-Ready MP4 Export (Realistic HD Cinema, 3D AI Animated, Consistent Character, AI Actors, or 9-Pass WebGL Cinema 3D)
   const handleRenderFinalVideo = async (
     overrideStyle?: VideoOutputStyle,
     scenesOverride?: StoryboardScene[]
@@ -1498,7 +1653,12 @@ export default function App() {
     jumpToSection('export');
 
     let scenesToExport = baseScenes;
-    if (chosenStyle === 'character') {
+    if (chosenStyle === 'cinema-webgl') {
+      const missingCinema = baseScenes.some((s) => !isCinemaWebglSceneReady(s.visual.cinemaWebglMedia));
+      if (missingCinema) {
+        scenesToExport = await generateCinemaWebglScenesForList(baseScenes);
+      }
+    } else if (chosenStyle === 'character') {
       const missingChar = baseScenes.some((s) => !isCharacterSceneReady(s.visual.characterMedia));
       if (missingChar) {
         scenesToExport = await generateCharacterScenesForList(baseScenes);
@@ -1612,19 +1772,21 @@ export default function App() {
       targetScope === 'footage-continuity' ||
       (targetScope === 'all' &&
         (attentionIds.has('footage-continuity') ||
-          (videoStyle === 'human-actors'
-            ? working.some((s) => !isHumanActorSceneReady(s.visual.humanActorMedia))
-            : videoStyle === 'character'
-              ? working.some((s) => !isCharacterSceneReady(s.visual.characterMedia))
-              : videoStyle === 'realistic'
-                ? working.some(
-                    (s) =>
-                      !s.visual.bRollMedia ||
-                      (s.visual.bRollMedia.mediaKind === 'procedural' &&
-                        !s.visual.bRollMedia.imageUrl &&
-                        !s.visual.bRollMedia.videoUrl)
-                  )
-                : working.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia)))));
+          (videoStyle === 'cinema-webgl'
+            ? working.some((s) => !isCinemaWebglSceneReady(s.visual.cinemaWebglMedia))
+            : videoStyle === 'human-actors'
+              ? working.some((s) => !isHumanActorSceneReady(s.visual.humanActorMedia))
+              : videoStyle === 'character'
+                ? working.some((s) => !isCharacterSceneReady(s.visual.characterMedia))
+                : videoStyle === 'realistic'
+                  ? working.some(
+                      (s) =>
+                        !s.visual.bRollMedia ||
+                        (s.visual.bRollMedia.mediaKind === 'procedural' &&
+                          !s.visual.bRollMedia.imageUrl &&
+                          !s.visual.bRollMedia.videoUrl)
+                    )
+                  : working.some((s) => !isAnimatedSceneReady(s.visual.animatedMedia)))));
 
     const shouldFixNarration =
       targetScope === 'narration' ||
@@ -1639,7 +1801,11 @@ export default function App() {
     try {
       // 1. Fix Visuals / Replace Procedural Placeholders
       if (shouldFixVisuals) {
-        if (videoStyle === 'human-actors') {
+        if (videoStyle === 'cinema-webgl') {
+          setQualityFixProgress('Directing 9-Pass Three.js WebGL cinema scenes (Free Gemini)…');
+          const updated = await generateCinemaWebglScenesForList(working);
+          for (let i = 0; i < updated.length; i++) working[i] = updated[i];
+        } else if (videoStyle === 'human-actors') {
           setQualityFixProgress('Filming realistic human AI actor scenes with FLUX.1 + LTX-Video…');
           const updated = await generateHumanActorScenesForList(working);
           for (let i = 0; i < updated.length; i++) working[i] = updated[i];
@@ -1997,6 +2163,8 @@ export default function App() {
                 isGeneratingHumanActors={isGeneratingHumanActors}
                 onGenerateHumanActorVideo={handleGenerateHumanActorVideo}
                 humanActorCastBible={humanActorCastBible}
+                isGeneratingCinemaWebgl={isGeneratingCinemaWebgl}
+                onGenerateCinemaWebglVideo={handleGenerateCinemaWebglVideo}
                 showSubtitles={showSubtitles}
                 onToggleSubtitles={() => setShowSubtitles((s) => !s)}
               />
@@ -2100,12 +2268,14 @@ export default function App() {
             animLoadingSceneId={animLoadingSceneId}
             charLoadingSceneId={charLoadingSceneId}
             humanActorLoadingSceneId={humanActorLoadingSceneId}
+            cinemaWebglLoadingSceneId={cinemaWebglLoadingSceneId}
             onUpdateScene={handleUpdateScene}
             onRegenerateSceneVoice={(sceneId) => handleRegenerateSceneVoice(sceneId)}
             onRegenerateSceneBRoll={handleRegenerateSceneBRoll}
             onRegenerateSceneAnimation={handleRegenerateSceneAnimation}
             onRegenerateCharacterScene={handleRegenerateCharacterScene}
             onRegenerateHumanActorScene={handleRegenerateHumanActorScene}
+            onRegenerateCinemaWebglScene={handleRegenerateCinemaWebglScene}
             onPreviewSceneInStudio={(index) => {
               setActiveSceneIndex(index);
               jumpToSection('studio');
@@ -2136,6 +2306,9 @@ export default function App() {
             isGeneratingHumanActors={isGeneratingHumanActors}
             humanActorsProgressText={humanActorsProgressText}
             onGenerateHumanActorVideo={handleGenerateHumanActorVideo}
+            isGeneratingCinemaWebgl={isGeneratingCinemaWebgl}
+            cinemaWebglProgressText={cinemaWebglProgressText}
+            onGenerateCinemaWebglVideo={handleGenerateCinemaWebglVideo}
             qualityReview={qualityReview}
             isReviewLoading={isReviewLoading}
             isApplyingQualityFixes={isApplyingQualityFixes}
