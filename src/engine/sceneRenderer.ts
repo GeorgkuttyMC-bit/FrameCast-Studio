@@ -10,6 +10,7 @@ import {
 } from '../types/studio';
 import { three3DCinemaRenderer } from './three3dSceneRenderer';
 import { cinemaWebglRenderer } from './cinemaWebglRenderer';
+import { inferCinemaSpecFromText } from './cinemaWorldSpec';
 
 export interface RenderFrameParams {
   ctx: CanvasRenderingContext2D;
@@ -1031,37 +1032,15 @@ export function renderStudioFrame(params: RenderFrameParams): void {
   const grade: CinemaColorGrade = scene.visual.colorGrade || 'cinematic-teal';
 
   if (videoStyle === 'cinema-webgl') {
-    const fallbackSpec = {
-      environment: 'rainy-highway-bus' as const,
-      timeOfDay: 'night' as const,
-      heroVehicleOrSubject: 'vintage-bus' as const,
-      instancing: { trees: 700, bushes: 1500, grassTufts: 5000 },
-      weather: {
-        rainIntensity: 0.78,
-        mistDensity: 0.58,
-        puddleCoverage: 0.68,
-        windStrength: 0.45,
-      },
-      lighting: {
-        lampColorHex: '#ffb566',
-        headlightColorHex: '#fff0cc',
-        tailLightHex: '#ff2b2b',
-        windowGlowHex: '#ffcb77',
-        skyTopHex: '#050b16',
-        skyHorizonHex: '#13243a',
-        fogHex: '#0d192a',
-        coolShadowHex: '#18324c',
-        warmHighlightHex: '#ffcf96',
-      },
-      cameraPreset: 'low-wet-road-track' as const,
-      physics: {
-        verletWindStrength: 0.68,
-        suspensionStiffness: 0.72,
-        motionBlurStrength: 0.62,
-      },
-      seed: 1001 + (scene.sceneNumber || 1) * 137,
-    };
-    const activeSpec = scene.visual.cinemaWebglMedia?.spec || fallbackSpec;
+    const activeSpec =
+      scene.visual.cinemaWebglMedia?.spec ||
+      inferCinemaSpecFromText(
+        scene.title,
+        scene.narration,
+        scene.visual.exactVisualSubject || '',
+        scene.sceneNumber || 1,
+        params.totalScenes || 4
+      );
     ctx.fillStyle = '#050912';
     ctx.fillRect(0, 0, width, height);
     const rendered = cinemaWebglRenderer.renderCinemaSceneToCanvas({

@@ -443,7 +443,14 @@ export type CinemaWebglEnvironment =
   | 'misty-mountain-road'
   | 'coastal-bridge-storm'
   | 'neon-market-rain'
-  | 'rural-temple-lane';
+  | 'rural-temple-lane'
+  | 'spice-coast-harbor'
+  | 'royal-palace-courtyard'
+  | 'futuristic-skyline'
+  | 'deep-forest-sanctuary'
+  | 'desert-caravan-dunes'
+  | 'mountain-summit-camp'
+  | 'spice-market-bazaar';
 
 export type CinemaWebglTimeOfDay = 'night' | 'blue-hour' | 'rainy-dusk' | 'dawn-mist';
 
@@ -453,7 +460,14 @@ export type CinemaWebglHeroType =
   | 'train-carriage'
   | 'car-convoy'
   | 'tram'
-  | 'pedestrian-lantern';
+  | 'pedestrian-lantern'
+  | 'wooden-sailing-ship'
+  | 'traditional-boat'
+  | 'royal-pavilion'
+  | 'ancient-chariot'
+  | 'futuristic-monolith'
+  | 'mountain-camp'
+  | 'spice-stall';
 
 export type CinemaWebglCameraPreset =
   | 'low-wet-road-track'

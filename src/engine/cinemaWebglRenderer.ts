@@ -9,6 +9,8 @@ import {
   CinemaWebglHeroType,
   CinemaWebglSceneSpec,
 } from '../types/studio';
+import { buildStoryWorld, type StoryWorldAnimHandle } from './cinemaWorldBuilders';
+import { isRoadEnvironment } from './cinemaWorldSpec';
 
 // Pre-allocated math helpers (zero per-frame GC churn)
 const _dummy = new THREE.Object3D();
@@ -223,6 +225,18 @@ interface ActiveCinemaScene {
   forestGroup: THREE.Group;
   propGroup: THREE.Group;
   wipers: THREE.Object3D[];
+  disposables: Array<{ dispose: () => void }>;
+}
+
+interface ActiveStoryWorldScene {
+  key: string;
+  spec: CinemaWebglSceneSpec;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  mirrorCamera: THREE.PerspectiveCamera;
+  world: StoryWorldAnimHandle;
+  hasPrevCamera: boolean;
+  lastElapsedSec: number;
   disposables: Array<{ dispose: () => void }>;
 }
 
@@ -1316,6 +1330,7 @@ class CinemaWebglRenderer {
   private activeHeight = 0;
 
   private activeScene: ActiveCinemaScene | null = null;
+  private activeStoryScene: ActiveStoryWorldScene | null = null;
   private sharedTextures: {
     asphalt?: PBRMapSet;
     rust?: PBRMapSet;
@@ -1421,8 +1436,8 @@ class CinemaWebglRenderer {
     if (this.activeScene) {
       this.composer.addPass(new RenderPass(this.activeScene.scene, this.activeScene.camera));
     }
-    // High threshold (0.86) ensures only emissive lamps, windows, headlights & tail lights glow
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.72, 0.46, 0.86);
+    // Calibrated threshold (1.05) & gentle strength so only true bulbs/flames/windows bloom without white blowout
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.36, 0.32, 1.05);
     this.composer.addPass(this.bloomPass);
 
     // Pass 8: Depth-reprojected cinema motion blur
@@ -1454,15 +1469,33 @@ class CinemaWebglRenderer {
   }
 
   private disposeActiveScene() {
-    if (!this.activeScene) return;
-    for (const d of this.activeScene.disposables) {
-      try {
-        d.dispose();
-      } catch {
-        // Ignore cleanup errors
+    if (this.activeScene) {
+      for (const d of this.activeScene.disposables) {
+        try {
+          d.dispose();
+        } catch {
+          // Ignore cleanup errors
+        }
       }
+      this.activeScene = null;
     }
-    this.activeScene = null;
+    if (this.activeStoryScene) {
+      for (const d of this.activeStoryScene.world.disposables) {
+        try {
+          d.dispose();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      for (const d of this.activeStoryScene.disposables) {
+        try {
+          d.dispose();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      this.activeStoryScene = null;
+    }
   }
 
   private createVerletRibbon(
@@ -1536,7 +1569,7 @@ class CinemaWebglRenderer {
     const verletRibbons: VerletRibbonHandle[] = [];
     let lanternMesh: THREE.Object3D | undefined;
 
-    const palette: Record<CinemaWebglHeroType, { body: string; stripe: string; len: number; wid: number; hgt: number; sign: string }> = {
+    const palette: Partial<Record<CinemaWebglHeroType, { body: string; stripe: string; len: number; wid: number; hgt: number; sign: string }>> = {
       'vintage-bus': { body: '#1f4e56', stripe: '#b83f2e', len: 9.8, wid: 2.65, hgt: 3.15, sign: 'EXPRESS 407' },
       'modern-coach': { body: '#1f2937', stripe: '#0284c7', len: 10.6, wid: 2.7, hgt: 3.35, sign: 'NIGHT LINER' },
       'train-carriage': { body: '#273545', stripe: '#d97706', len: 11.8, wid: 2.85, hgt: 3.55, sign: 'COAST RAIL' },
@@ -1544,7 +1577,7 @@ class CinemaWebglRenderer {
       'car-convoy': { body: '#28313b', stripe: '#64748b', len: 4.9, wid: 2.05, hgt: 1.52, sign: 'UNIT 01' },
       'pedestrian-lantern': { body: '#262b33', stripe: '#b45309', len: 1.0, wid: 0.7, hgt: 1.85, sign: 'NIGHT' },
     };
-    const cfg = palette[heroType] || palette['vintage-bus'];
+    const cfg = palette[heroType] || palette['vintage-bus']!;
 
     const bodyPBR = createMuddyVehiclePBR(cfg.body, cfg.stripe, this.maxAnisotropy);
     disposables.push(bodyPBR.map, bodyPBR.roughnessMap, bodyPBR.normalMap);
@@ -1613,21 +1646,21 @@ class CinemaWebglRenderer {
       metalness: 0.92,
     });
     const headlightMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
+      color: '#fff6e0',
       emissive: new THREE.Color(spec.lighting.headlightColorHex),
-      emissiveIntensity: 4.5,
-      roughness: 0.05,
+      emissiveIntensity: 2.1,
+      roughness: 0.08,
     });
     const tailMat = new THREE.MeshStandardMaterial({
       color: '#ff2b2b',
       emissive: new THREE.Color(spec.lighting.tailLightHex),
-      emissiveIntensity: 4.0,
-      roughness: 0.1,
+      emissiveIntensity: 2.2,
+      roughness: 0.12,
     });
     const amberMarkerMat = new THREE.MeshStandardMaterial({
       color: '#ffaa33',
       emissive: new THREE.Color('#ff9d2e'),
-      emissiveIntensity: 2.5,
+      emissiveIntensity: 1.5,
       roughness: 0.2,
     });
     disposables.push(
@@ -1796,14 +1829,14 @@ class CinemaWebglRenderer {
         chassisGroup.add(acPod);
         disposables.push(acGeo);
 
-        // PASS 4 (Verlet Physics): 2 flapping orange tie-down straps streaming behind roof rack!
-        for (const [idx, sx] of [[-cfg.wid * 0.3, 0], [cfg.wid * 0.3, 1.9]].map((v, i) => [i, v[0]])) {
+        // PASS 4 (Verlet Physics): 2 rear tie-down straps anchored flush on the cargo bundle
+        for (const [idx, sx] of [[-cfg.wid * 0.28, 0], [cfg.wid * 0.28, 1.9]].map((v, i) => [i, v[0]])) {
           const strap = this.createVerletRibbon(
-            new THREE.Vector3(sx, roofY + 0.36, cfg.len * 0.29),
+            new THREE.Vector3(sx, roofY + 0.18, cfg.len * 0.25),
             6,
-            0.22,
-            0.045,
-            new THREE.Vector3(0, -0.15, 1).normalize(),
+            0.16,
+            0.04,
+            new THREE.Vector3(0, -0.55, 0.84).normalize(),
             'x',
             strapMat,
             'strap',
@@ -2045,26 +2078,26 @@ class CinemaWebglRenderer {
       disposables.push(shadowGeo, shadowMat);
     }
 
-    // Real SpotLights emitting forward from headlights
+    // Real SpotLights emitting forward from headlights (calibrated to avoid white blowout)
     const frontZ = -cfg.len * 0.5 - 0.14;
-    const headlightSpotL = new THREE.SpotLight(spec.lighting.headlightColorHex, 195, 58, Math.PI * 0.19, 0.55, 1.35);
+    const headlightSpotL = new THREE.SpotLight(spec.lighting.headlightColorHex, 42, 48, Math.PI * 0.17, 0.65, 1.55);
     headlightSpotL.position.set(-cfg.wid * 0.34, 1.05, frontZ);
     headlightSpotL.target.position.set(-1.1, 0.0, frontZ - 26);
-    const headlightSpotR = new THREE.SpotLight(spec.lighting.headlightColorHex, 195, 58, Math.PI * 0.19, 0.55, 1.35);
+    const headlightSpotR = new THREE.SpotLight(spec.lighting.headlightColorHex, 42, 48, Math.PI * 0.17, 0.65, 1.55);
     headlightSpotR.position.set(cfg.wid * 0.34, 1.05, frontZ);
     headlightSpotR.target.position.set(1.1, 0.0, frontZ - 26);
     chassisGroup.add(headlightSpotL, headlightSpotL.target, headlightSpotR, headlightSpotR.target);
 
-    // Volumetric headlight beam cones (Pass 7)
-    const coneLen = 28;
-    const coneGeo = new THREE.ConeGeometry(4.4, coneLen, 22, 1, true);
+    // Volumetric headlight beam cones (Pass 7 — subtle, cinematic mist cones)
+    const coneLen = 22;
+    const coneGeo = new THREE.ConeGeometry(3.2, coneLen, 22, 1, true);
     coneGeo.translate(0, -coneLen * 0.5, 0);
-    coneGeo.rotateX(Math.PI / 2 + 0.055);
+    coneGeo.rotateX(Math.PI / 2 + 0.08);
     disposables.push(coneGeo);
 
     for (const hx of [-cfg.wid * 0.34, cfg.wid * 0.34]) {
-      const cMat = createVolumetricBeamMaterial(spec.lighting.headlightColorHex, 0.24);
-      cMat.uniforms.uMistDensity.value = spec.weather.mistDensity;
+      const cMat = createVolumetricBeamMaterial(spec.lighting.headlightColorHex, 0.085);
+      cMat.uniforms.uMistDensity.value = Math.min(0.65, spec.weather.mistDensity);
       const cone = new THREE.Mesh(coneGeo, cMat);
       cone.position.set(hx, 1.05, frontZ);
       cone.renderOrder = 8;
@@ -2552,8 +2585,8 @@ class CinemaWebglRenderer {
           if (fromHL.z < 0.0 && fromHL.z > -32.0) {
             float fwd = -fromHL.z;
             float r = length(vec2(fromHL.x * 0.72, fromHL.y - fwd * 0.02));
-            float cone = smoothstep(1.2 + fwd * 0.24, 0.2, r) * smoothstep(32.0, 2.0, fwd);
-            col += uHeadlightColor * cone * 2.25;
+            float cone = smoothstep(1.2 + fwd * 0.24, 0.2, r) * smoothstep(26.0, 2.5, fwd);
+            col += uHeadlightColor * cone * 0.68;
           }
 
           // Light up raindrops falling under streetlamp beams
@@ -2740,39 +2773,112 @@ class CinemaWebglRenderer {
     const heroZ = active.heroGroup.position.z;
     const microBob = Math.sin(elapsedSec * 2.2) * 0.04;
     const microSway = Math.cos(elapsedSec * 1.1) * 0.08;
+    const isPortrait = cam.aspect < 0.85;
+    const pull = isPortrait ? 1.38 : cam.aspect < 1.15 ? 1.14 : 1.0;
+
+    cam.fov = isPortrait ? 60 : 48;
+    cam.updateProjectionMatrix();
 
     switch (preset) {
       case 'low-wet-road-track':
-        // Low grazing angle maximizes Fresnel puddle reflections
-        _vecA.set(-3.3 + progress * 1.8 + microSway, 0.92 + microBob, heroZ - 14.5 + progress * 4.5);
-        _vecB.set(0.0, 1.65, heroZ + 1.5);
+        _vecA.set((-4.8 + progress * 2.0 + microSway) * pull, 1.45 + microBob, heroZ - (16.5 - progress * 3.8) * pull);
+        _vecB.set(0.0, 1.75, heroZ + 1.0);
         break;
       case 'hero-front-3q':
-        _vecA.set(5.2 - progress * 1.9, 2.2 + microBob, heroZ - 12.8 + progress * 2.4);
-        _vecB.set(0.0, 1.85, heroZ + 0.5);
+        _vecA.set((6.4 - progress * 2.0) * pull, 2.75 + microBob, heroZ - (14.5 - progress * 2.2) * pull);
+        _vecB.set(0.0, 1.9, heroZ + 0.5);
         break;
       case 'side-dolly-forest':
-        _vecA.set(-8.6 + microSway, 2.35 + microBob, heroZ + 5.5 - progress * 10.5);
-        _vecB.set(0.4, 1.9, heroZ - 1.5);
+        _vecA.set((-9.8 + microSway) * pull, 2.6 + microBob, heroZ + 5.5 - progress * 10.5);
+        _vecB.set(0.2, 1.95, heroZ - 1.5);
         break;
       case 'rear-tail-lights':
-        _vecA.set(2.8 - progress * 2.4, 1.35 + microBob, heroZ + 12.5 - progress * 3.0);
-        _vecB.set(0.0, 1.6, heroZ - 4.0);
+        _vecA.set((3.6 - progress * 2.4) * pull, 1.95 + microBob, heroZ + (13.5 - progress * 2.5) * pull);
+        _vecB.set(0.0, 1.7, heroZ - 3.0);
         break;
       case 'window-pass-by':
-        _vecA.set(-4.35, 2.15 + microBob, heroZ + 7.2 - progress * 15.0);
+        _vecA.set(-5.6 * pull, 2.35 + microBob, heroZ + 7.5 - progress * 14.0);
         _vecB.set(0.0, 2.0, heroZ - 1.0);
         break;
       case 'aerial-pullback':
       default:
-        _vecA.set(4.5 - progress * 2.5, 4.6 + progress * 3.8, heroZ - 13.5 - progress * 5.0);
-        _vecB.set(0.0, 1.6, heroZ + 2.0);
+        _vecA.set((5.2 - progress * 2.5) * pull, 5.2 + progress * 3.8, heroZ - (15.5 + progress * 4.5) * pull);
+        _vecB.set(0.0, 1.7, heroZ + 1.5);
         break;
     }
 
     cam.position.copy(_vecA);
     cam.lookAt(_vecB);
     cam.updateMatrixWorld();
+  }
+
+  private buildStoryWorldScene(spec: CinemaWebglSceneSpec, key: string): ActiveStoryWorldScene {
+    const disposables: Array<{ dispose: () => void }> = [];
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(spec.lighting.fogHex);
+    scene.fog = new THREE.FogExp2(spec.lighting.fogHex, 0.011 + spec.weather.mistDensity * 0.008);
+    if (this.envMapRT) {
+      scene.environment = this.envMapRT.texture;
+      scene.environmentIntensity = spec.timeOfDay === 'night' ? 0.62 : 0.92;
+    }
+
+    const aspect = this.activeWidth / Math.max(1, this.activeHeight);
+    const camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 60 : 48, aspect, 0.2, 260);
+    const mirrorCamera = new THREE.PerspectiveCamera(aspect < 0.85 ? 60 : 48, aspect, 0.2, 260);
+
+    // Sky dome gradient matching the story's palette
+    const skyGeo = new THREE.SphereGeometry(195, 24, 14);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color(spec.lighting.skyTopHex) },
+        uHorizon: { value: new THREE.Color(spec.lighting.skyHorizonHex) },
+        uFog: { value: new THREE.Color(spec.lighting.fogHex) },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTop;
+        uniform vec3 uHorizon;
+        uniform vec3 uFog;
+        varying vec3 vPos;
+        void main() {
+          float h = clamp(normalize(vPos).y, -0.1, 1.0);
+          vec3 col = mix(uHorizon, uTop, pow(max(h, 0.0), 0.55));
+          col = mix(uFog, col, smoothstep(-0.08, 0.14, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    scene.add(new THREE.Mesh(skyGeo, skyMat));
+    disposables.push(skyGeo, skyMat);
+
+    // Warm/cool 3-point cinema lighting
+    const hemi = new THREE.HemisphereLight('#5e82ad', '#181c22', spec.timeOfDay === 'night' ? 0.72 : 1.15);
+    const keyDir = new THREE.DirectionalLight(spec.lighting.warmHighlightHex, spec.timeOfDay === 'night' ? 1.1 : 1.55);
+    keyDir.position.set(18, 26, -24);
+    const rimDir = new THREE.DirectionalLight('#7ea8db', 0.62);
+    rimDir.position.set(-18, 14, 18);
+    scene.add(hemi, keyDir, rimDir);
+
+    const world = buildStoryWorld(scene, spec, this.maxAnisotropy);
+    return {
+      key,
+      spec,
+      scene,
+      camera,
+      mirrorCamera,
+      world,
+      hasPrevCamera: false,
+      lastElapsedSec: -1,
+      disposables,
+    };
   }
 
   public renderCinemaSceneToCanvas(params: {
@@ -2799,6 +2905,85 @@ class CinemaWebglRenderer {
       tl: spec.lighting.tailLightHex,
       win: spec.lighting.windowGlowHex,
     });
+
+    const useStoryWorld = !isRoadEnvironment(spec.environment);
+    if (useStoryWorld) {
+      if (!this.activeStoryScene || this.activeStoryScene.key !== desiredKey) {
+        this.disposeActiveScene();
+        this.activeStoryScene = this.buildStoryWorldScene(spec, desiredKey);
+        if (this.composer && this.composer.passes.length > 0) {
+          const renderPass = this.composer.passes[0] as RenderPass;
+          renderPass.scene = this.activeStoryScene.scene;
+          renderPass.camera = this.activeStoryScene.camera;
+        }
+      }
+      const sw = this.activeStoryScene;
+      const safeDur = Math.max(2, durationSec || 7);
+      const progress = Math.max(0, Math.min(1, elapsedSec / safeDur));
+      const aspect = width / Math.max(1, height);
+      sw.camera.aspect = aspect;
+      sw.world.updateCamera(sw.camera, progress, elapsedSec, aspect);
+      sw.world.update(elapsedSec, progress);
+
+      const dtRaw = sw.lastElapsedSec < 0 ? 0.016 : elapsedSec - sw.lastElapsedSec;
+      const needsReset = sw.lastElapsedSec < 0 || dtRaw < -0.02 || dtRaw > 0.3;
+      sw.lastElapsedSec = elapsedSec;
+
+      if (!this.isSoftwareGl && this.reflectionRT && this.depthRT && this.composer && this.gradePass && this.bloomPass && this.motionBlurPass) {
+        // Pass 5: Planar reflection into reflectionRT
+        const mCam = sw.mirrorCamera;
+        mCam.copy(sw.camera);
+        mCam.position.set(sw.camera.position.x, -sw.camera.position.y, sw.camera.position.z);
+        sw.camera.getWorldDirection(_vecC);
+        _vecC.y = -_vecC.y;
+        mCam.up.set(0, 1, 0);
+        mCam.lookAt(mCam.position.x + _vecC.x * 10, mCam.position.y + _vecC.y * 10, mCam.position.z + _vecC.z * 10);
+        mCam.updateMatrixWorld();
+        mCam.updateProjectionMatrix();
+
+        sw.world.reflectiveMat.uniforms.uReflectTex.value = this.reflectionRT.texture;
+        sw.world.reflectiveMat.uniforms.uHasReflect.value = 1.0;
+        this.renderer.setRenderTarget(this.reflectionRT);
+        this.renderer.clear();
+        this.renderer.render(sw.scene, mCam);
+
+        // Pass 7 & 8: Depth pre-pass
+        sw.world.reflectiveMat.uniforms.uHasReflect.value = 0.0;
+        this.renderer.setRenderTarget(this.depthRT);
+        this.renderer.clear();
+        this.renderer.render(sw.scene, sw.camera);
+        sw.world.reflectiveMat.uniforms.uHasReflect.value = 1.0;
+
+        _currViewProj.multiplyMatrices(sw.camera.projectionMatrix, sw.camera.matrixWorldInverse);
+        _currInvViewProj.copy(_currViewProj).invert();
+        if (!sw.hasPrevCamera || needsReset) {
+          _prevViewProj.copy(_currViewProj);
+          sw.hasPrevCamera = true;
+        }
+        this.motionBlurPass.uniforms.uDepthTex.value = this.depthRT.depthTexture;
+        this.motionBlurPass.uniforms.uHasDepth.value = 1.0;
+        this.motionBlurPass.uniforms.uInvViewProj.value.copy(_currInvViewProj);
+        this.motionBlurPass.uniforms.uPrevViewProj.value.copy(_prevViewProj);
+        this.motionBlurPass.uniforms.uBlurStrength.value = (spec.physics?.motionBlurStrength ?? 0.35) * 0.65;
+        this.motionBlurPass.uniforms.uRadialSpeed.value = 0.0028;
+        this.motionBlurPass.uniforms.uTime.value = elapsedSec;
+        _prevViewProj.copy(_currViewProj);
+
+        this.renderer.setRenderTarget(null);
+        this.bloomPass.strength = 0.34;
+        this.gradePass.uniforms.uTime.value = elapsedSec;
+        this.gradePass.uniforms.uCoolShadow.value.set(spec.lighting.coolShadowHex);
+        this.gradePass.uniforms.uWarmHighlight.value.set(spec.lighting.warmHighlightHex);
+        this.gradePass.uniforms.uExposure.value = spec.timeOfDay === 'night' ? 1.06 : 0.98;
+        this.composer.render();
+      } else {
+        sw.world.reflectiveMat.uniforms.uHasReflect.value = 0.0;
+        this.renderer.setRenderTarget(null);
+        this.renderer.render(sw.scene, sw.camera);
+      }
+      targetCtx.drawImage(this.glCanvas, 0, 0, width, height);
+      return true;
+    }
 
     if (!this.activeScene || this.activeScene.key !== desiredKey) {
       this.disposeActiveScene();
@@ -2865,11 +3050,11 @@ class CinemaWebglRenderer {
       const gustX = Math.sin(elapsedSec * 5.2 + r.phase) * 3.8 * windPower;
       const whipZ =
         r.kind === 'strap'
-          ? 24.0 + Math.cos(elapsedSec * 11.4 + r.phase) * 6.5 * windPower
+          ? 12.0 + Math.cos(elapsedSec * 9.4 + r.phase) * 3.5 * windPower
           : r.kind === 'mudflap'
             ? 14.5 + Math.sin(elapsedSec * 8.6 + r.phase) * 4.5 * windPower
             : 2.2 + Math.sin(elapsedSec * 4.0) * 1.4 * windPower;
-      const gravY = r.kind === 'strap' ? -5.8 : -16.5;
+      const gravY = r.kind === 'strap' ? -13.5 : -16.5;
       r.chain.step(dt, gustX, gravY, whipZ, 4);
 
       const posAttr = r.geo.attributes.position as THREE.BufferAttribute;
@@ -3024,11 +3209,11 @@ class CinemaWebglRenderer {
 
       // ---- PASS 6, 8 & 9: Render full scene -> Selective UnrealBloomPass -> Motion Blur -> ACES Colour Grading ----
       this.renderer.setRenderTarget(null);
-      this.bloomPass.strength = spec.timeOfDay === 'night' ? 0.74 : 0.45;
+      this.bloomPass.strength = spec.timeOfDay === 'night' ? 0.38 : 0.28;
       this.gradePass.uniforms.uTime.value = elapsedSec;
       this.gradePass.uniforms.uCoolShadow.value.set(spec.lighting.coolShadowHex);
       this.gradePass.uniforms.uWarmHighlight.value.set(spec.lighting.warmHighlightHex);
-      this.gradePass.uniforms.uExposure.value = spec.timeOfDay === 'night' ? 1.24 : 1.05;
+      this.gradePass.uniforms.uExposure.value = spec.timeOfDay === 'night' ? 1.04 : 0.96;
 
       this.composer.render();
     } else {

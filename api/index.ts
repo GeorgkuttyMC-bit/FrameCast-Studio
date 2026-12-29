@@ -4939,9 +4939,16 @@ Return strict JSON:
     }
   });
 
-  // Cinema 3D Engine (6-Pass WebGL) Director Agent — Free Google Gemini models ONLY (never Claude)
+  // Cinema 3D Engine (9-Pass WebGL) Director Agent — Free Google Gemini models ONLY (never Claude)
   router.post('/agents/direct-cinema-webgl-scene', async (req: Request, res: Response) => {
     const ALLOWED_ENVS = new Set([
+      'spice-coast-harbor',
+      'royal-palace-courtyard',
+      'spice-market-bazaar',
+      'futuristic-skyline',
+      'deep-forest-sanctuary',
+      'desert-caravan-dunes',
+      'mountain-summit-camp',
       'rainy-highway-bus',
       'night-city-avenue',
       'misty-mountain-road',
@@ -4951,6 +4958,13 @@ Return strict JSON:
     ]);
     const ALLOWED_TIMES = new Set(['night', 'blue-hour', 'rainy-dusk', 'dawn-mist']);
     const ALLOWED_HEROES = new Set([
+      'wooden-sailing-ship',
+      'traditional-boat',
+      'royal-pavilion',
+      'ancient-chariot',
+      'futuristic-monolith',
+      'mountain-camp',
+      'spice-stall',
       'vintage-bus',
       'modern-coach',
       'train-carriage',
@@ -5007,71 +5021,154 @@ Return strict JSON:
       const safeTotal = clampInt(totalScenes, 1, 50, 4);
 
       const defaultCameras = [
-        'low-wet-road-track',
         'hero-front-3q',
+        'low-wet-road-track',
         'side-dolly-forest',
-        'rear-tail-lights',
-        'window-pass-by',
         'aerial-pullback',
       ];
       const defaultCam = defaultCameras[(safeSceneNum - 1) % defaultCameras.length];
 
       const buildFallbackSpec = () => {
-        const lower = `${safeTitle} ${safeNarration} ${safeSubject}`.toLowerCase();
-        const environment = /city|urban|street|traffic|tower|downtown|office|metro/.test(lower)
-          ? 'night-city-avenue'
-          : /mountain|hill|forest|ghat|mist|ridge|valley|woods|pine/.test(lower)
-            ? 'misty-mountain-road'
-            : /coast|bridge|sea|ocean|storm|river|harbor|port/.test(lower)
-              ? 'coastal-bridge-storm'
-              : /market|neon|shop|festival|bazaar|crowd|cafe/.test(lower)
-                ? 'neon-market-rain'
-                : /temple|village|rural|heritage|palace|lamp|epic|history|ancient/.test(lower)
-                  ? 'rural-temple-lane'
-                  : 'rainy-highway-bus';
+        const lower = `${safeProject} ${safeTitle} ${safeNarration} ${safeSubject}`.toLowerCase();
+        const isCoast =
+          /coast|shore|sea|ocean|harbor|harbour|port|malabar|kochi|calicut|kozhikode|beach|wave|sail|ship|dhow|voyage|island|fragrant|spice route|bay|lighthouse|boat|ferry|kettuvallam|തീര|തീരം|തീരത്തേക്ക്|കടൽ|തുറമുഖ|കപ്പൽ|വള്ളം|മണമുള്ള|സുഗന്ധ|കൊച്ചി|കോഴിക്കോട്|മലബാർ|തിര|കടലോരം|küste|meer|hafen|schiff|segel|strand|ozean|duft/.test(
+            lower
+          );
+        const isPalace =
+          /palace|king|queen|royal|empire|throne|history|ancient|myth|temple|fort|citadel|kingdom|warrior|crown|dynasty|kaikesi|ravana|ramayana|mahabharata|epic|heritage|castle|sanctum|battle|war|കൊട്ടാരം|രാജാവ്|രാജ്ഞി|ക്ഷേത്രം|ചരിത്രം|ഇതിഹാസം|യുദ്ധം|കൈകേസി|രാവണൻ|കുംഭകർണ്ണൻ|കോട്ട|palast|könig|königin|reich|geschichte|tempel|burg|schlacht/.test(
+            lower
+          );
+        const isMarket =
+          /market|bazaar|spice|pepper|cardamom|cinnamon|turmeric|chili|coffee|tea|cook|food|recipe|festival|shop|merchant|silk|craft|ചന്ത|സുഗന്ധവ്യഞ്ജന|കുരുമുളക്|ഏലക്ക|കറി|ഭക്ഷണം|ഉത്സവം|കച്ചവടം|വ്യാപാര|markt|gewürz|basar|handel|essen|fest/.test(
+            lower
+          );
+        const isTech =
+          /ai\b|tech|robot|cyber|future|futuristic|data|network|cloud|software|chip|digital|quantum|science|space|rocket|orbit|planet|startup|finance|stock|economy|code|algorithm|innovation|satellite|സാങ്കേതിക|റോക്കറ്റ്|ബഹിരാകാശ|കമ്പ്യൂട്ടർ|ശാസ്ത്രം|zukunft|technik|digital|wissenschaft|weltraum|daten/.test(
+            lower
+          );
+        const isDesert =
+          /desert|dune|oasis|caravan|camel|sand|arab|egypt|pyramid|silk road|sahara|മരുഭൂമി|മണൽ|ഒട്ടകം|wüste|düne|oase|karawane/.test(
+            lower
+          );
+        const isMountain =
+          /summit|peak|himalaya|everest|climb|trek|snow|glacier|alpine|ridge|mountain|മല|കൊടുമുടി|ഹിമാലയം|മഞ്ഞ്|പർവ്വതം|gipfel|berg|alpen|schnee/.test(
+            lower
+          );
+        const isBus =
+          /\bbus\b|highway|coach|road trip|express 407|motorway|ബസ്|ഹൈവേ|യാത്രാബസ്|autobahn|reisebus/.test(
+            lower
+          );
+        const isTrain =
+          /\btrain\b|railway|locomotive|metro rail|ട്രെയിൻ|തീവണ്ടി|റയിൽ|zug|bahnhof/.test(lower);
+        const isCity =
+          /city|urban|downtown|skyscraper|avenue|traffic|neon|tokyo|നഗരം|ടവർ|stadt|hochhaus/.test(
+            lower
+          );
 
-        const heroVehicleOrSubject = /train|rail|express|station|carriage/.test(lower)
-          ? 'train-carriage'
-          : /tram|trolley/.test(lower)
-            ? 'tram'
-            : /car|convoy|sedan|taxi|drive/.test(lower)
-              ? 'car-convoy'
-              : /walk|lantern|person|traveler|pilgrim|hero|alone/.test(lower)
-                ? 'pedestrian-lantern'
-                : /modern|coach|luxury|futur/.test(lower)
-                  ? 'modern-coach'
-                  : 'vintage-bus';
+        let environment = 'deep-forest-sanctuary';
+        let heroVehicleOrSubject = 'royal-pavilion';
+        let skyTopHex = '#06151c';
+        let skyHorizonHex = '#1d3c3f';
+        let fogHex = '#112628';
+        let lampColorHex = '#ffbd69';
+        let warmHighlightHex = '#ffd08f';
+        let coolShadowHex = '#18324c';
+        let rainIntensity = 0.25;
+
+        if (isCoast) {
+          environment = 'spice-coast-harbor';
+          heroVehicleOrSubject = /boat|canoe|kettuvallam|ferry|backwater|വള്ളം|കായൽ|boot/.test(lower)
+            ? 'traditional-boat'
+            : 'wooden-sailing-ship';
+          skyTopHex = '#071429';
+          skyHorizonHex = '#2c4866';
+          fogHex = '#152a40';
+          rainIntensity = /storm|rain|monsoon|മഴ|sturm/.test(lower) ? 0.55 : 0.14;
+        } else if (isPalace) {
+          environment = 'royal-palace-courtyard';
+          heroVehicleOrSubject = /chariot|battle|war|army|യുദ്ധ|രഥം/.test(lower)
+            ? 'ancient-chariot'
+            : 'royal-pavilion';
+          skyTopHex = '#140c1f';
+          skyHorizonHex = '#4a2a38';
+          fogHex = '#231628';
+          lampColorHex = '#ffaa44';
+          coolShadowHex = '#2b1f40';
+          rainIntensity = 0.1;
+        } else if (isMarket) {
+          environment = 'spice-market-bazaar';
+          heroVehicleOrSubject = 'spice-stall';
+          skyTopHex = '#0e1424';
+          skyHorizonHex = '#3b2b2c';
+          fogHex = '#1e1920';
+          rainIntensity = 0.18;
+        } else if (isTech) {
+          environment = 'futuristic-skyline';
+          heroVehicleOrSubject = 'futuristic-monolith';
+          skyTopHex = '#040a18';
+          skyHorizonHex = '#0c2748';
+          fogHex = '#07162a';
+          lampColorHex = '#38bdf8';
+          warmHighlightHex = '#8be9fd';
+          rainIntensity = 0.14;
+        } else if (isDesert) {
+          environment = 'desert-caravan-dunes';
+          heroVehicleOrSubject = 'royal-pavilion';
+          skyTopHex = '#10142a';
+          skyHorizonHex = '#59342b';
+          fogHex = '#2a1d1f';
+          rainIntensity = 0.0;
+        } else if (isMountain) {
+          environment = 'mountain-summit-camp';
+          heroVehicleOrSubject = 'mountain-camp';
+          skyTopHex = '#081428';
+          skyHorizonHex = '#2c4a6e';
+          fogHex = '#1b2e47';
+          rainIntensity = 0.08;
+        } else if (isTrain) {
+          environment = 'coastal-bridge-storm';
+          heroVehicleOrSubject = 'train-carriage';
+          rainIntensity = 0.5;
+        } else if (isBus) {
+          environment = 'rainy-highway-bus';
+          heroVehicleOrSubject = /modern|luxury/.test(lower) ? 'modern-coach' : 'vintage-bus';
+          rainIntensity = 0.55;
+        } else if (isCity) {
+          environment = 'night-city-avenue';
+          heroVehicleOrSubject = 'car-convoy';
+          rainIntensity = 0.35;
+        }
 
         return {
           environment,
-          timeOfDay: safeSceneNum === safeTotal ? 'dawn-mist' : 'night',
+          timeOfDay: safeSceneNum === safeTotal ? 'dawn-mist' : 'blue-hour',
           heroVehicleOrSubject,
           instancing: { trees: 700, bushes: 1500, grassTufts: 5000 },
           weather: {
-            rainIntensity: 0.78,
-            mistDensity: 0.58,
-            puddleCoverage: 0.68,
-            windStrength: 0.45,
+            rainIntensity,
+            mistDensity: 0.44,
+            puddleCoverage: 0.72,
+            windStrength: 0.55,
           },
           lighting: {
-            lampColorHex: '#ffb566',
+            lampColorHex,
             headlightColorHex: '#fff0cc',
-            tailLightHex: '#ff2b2b',
+            tailLightHex: '#ff3b30',
             windowGlowHex: '#ffcb77',
-            skyTopHex: '#050b16',
-            skyHorizonHex: '#13243a',
-            fogHex: '#0d192a',
-            coolShadowHex: '#18324c',
-            warmHighlightHex: '#ffcf96',
+            skyTopHex,
+            skyHorizonHex,
+            fogHex,
+            coolShadowHex,
+            warmHighlightHex,
           },
           cameraPreset: defaultCam,
           seed: 1000 + safeSceneNum * 137,
           physics: {
-            verletWindStrength: 0.68,
+            verletWindStrength: 0.6,
             suspensionStiffness: 0.72,
-            motionBlurStrength: 0.62,
+            motionBlurStrength: isBus || isCity || isTrain ? 0.5 : 0.32,
           },
-          directorNote: `9-pass wet night ${environment.replace(/-/g, ' ')} featuring sculpted 3D ${heroVehicleOrSubject.replace(/-/g, ' ')}, Verlet physics mudflaps/cables/banners, mirrored puddle reflections, depth motion blur, and ACES grading.`,
+          directorNote: `9-pass ${environment.replace(/-/g, ' ')} featuring sculpted 3D ${heroVehicleOrSubject.replace(/-/g, ' ')}, Verlet physics cloth/banners/sails, planar mirror reflections, balanced bloom, volumetric rays, depth motion blur, and ACES grading.`,
         };
       };
 
@@ -5080,23 +5177,38 @@ Return strict JSON:
 
       try {
         const prompt = `You are a photorealistic 3D WebGL cinematography director designing Scene ${safeSceneNum} of ${safeTotal} for a real-time 9-pass Three.js rendering engine.
+Understand the narration in ANY language (English, Malayalam, German, etc.) — translate its true setting mentally before choosing!
+
 Project: "${safeProject || 'Untitled Film'}"
 Scene Title: "${safeTitle || `Scene ${safeSceneNum}`}"
 Visual Subject: "${safeSubject || safeTitle}"
 Narration (${String(language || 'en').slice(0, 10)}): "${safeNarration || safeTitle}"
 
-The 9 fixed engine passes are:
-1. Procedural instancing: roadside trees (up to 700), bushes (up to 1500), grass tufts (up to 5000) with varied size, rotation, tint.
-2. Real 3D models: beveled sculpted hero vehicle/subject with curved arches, interior seats/passengers, roof luggage, gooseneck lamps, tubular guardrails, and detailed environment landmarks.
-3. PBR textures: cracked asphalt, mud-splattered body, rusted steel, tire tread, bark/foliage with environment map.
-4. Verlet physics: real fixed-step Verlet cloth/chain simulation driving hanging mudflaps, swaying catenary power cables, roadside rain banners, roof tarp straps, and chassis suspension.
-5. Planar reflections: wet road with mirrored-camera render target — sharp in puddles, blurry on wet asphalt, stronger at low grazing angles.
-6. Emissive bloom: night/dusk emissive streetlamps, vehicle windows, headlights, tail lights with real lights beside them + selective UnrealBloomPass.
-7. Volumetric light: rain and mist with depth-buffer raymarched headlight and streetlamp beams illuminating raindrops inside the cones.
-8. Motion blur: depth-reprojected per-pixel camera & velocity motion blur ShaderPass giving smooth cinematic speed streaks.
-9. Colour grading: ACES tone mapping, cool shadows, warm highlights, soft vignette, light film grain.
+CRITICAL RULE — MATCH THE STORY CONTENT EXACTLY:
+- NEVER pick "rainy-highway-bus" or "vintage-bus" UNLESS the scene explicitly talks about a bus, coach, or highway road trip!
+- Coast / fragrant shore / Malabar / ocean / harbor / port / voyage / sea trade / backwaters -> environment: "spice-coast-harbor", hero: "wooden-sailing-ship" or "traditional-boat"
+- Ancient history / kings / queens / Kerala epics / mythology / palace / temple / fort -> environment: "royal-palace-courtyard", hero: "royal-pavilion" or "ancient-chariot"
+- Spices / market / food / merchants / bazaar / festival / culture -> environment: "spice-market-bazaar", hero: "spice-stall"
+- Technology / AI / science / finance / space / future / digital -> environment: "futuristic-skyline", hero: "futuristic-monolith"
+- Nature / forest / river / Ayurveda / herbs / wildlife / jungle -> environment: "deep-forest-sanctuary", hero: "royal-pavilion" or "pedestrian-lantern"
+- Desert / Silk Road / caravan / dunes / oasis -> environment: "desert-caravan-dunes", hero: "royal-pavilion"
+- Mountains / trek / summit / Himalayas / climb -> environment: "mountain-summit-camp", hero: "mountain-camp"
+- City streets / cars / urban commute -> environment: "night-city-avenue", hero: "car-convoy"
+- Trains / railway -> environment: "coastal-bridge-storm", hero: "train-carriage"
+- Bus / highway road trip ONLY -> environment: "rainy-highway-bus", hero: "vintage-bus" or "modern-coach"
 
-Choose the best setting, hero subject, camera preset, weather, physics tuning, and color palette to match the scene story. Keep instancing dense and rich (prefer 700 trees, 1500 bushes, 5000 grassTufts unless urban canyon warrants slightly fewer trees). Prefer night/blue-hour/rainy-dusk so emissive bloom, volumetric rain beams, and motion blur shine dramatically.
+The 9 fixed engine passes are:
+1. Procedural instancing (palms, cypresses, pines, bushes, grass tufts)
+2. Real 3D models (sculpted beveled ships, boats, palace domes, monoliths, stalls, camps, vehicles)
+3. PBR textures (wood planks, carved stone, woven sails, cracked asphalt, metal + env map)
+4. Verlet physics (billowing sails, silk banners, awnings, prayer flags, cables, mudflaps)
+5. Planar reflections (mirrored-camera ocean waves, marble courtyards, rivers, wet roads)
+6. Emissive bloom (balanced lamps, flames, lighthouse, cabin windows)
+7. Volumetric light (lighthouse sweep, palace moonbeams, campfire mist, gentle headlight beams)
+8. Motion blur (depth-reprojected cinematic velocity smear)
+9. Colour grading (ACES tone mapping, cool shadows, warm highlights, vignette, light film grain)
+
+Prefer moody blue-hour, rainy-dusk, dawn-mist, or night so reflections and emissive lights look rich and balanced without blowing out highlights.
 Return STRICT JSON only.`;
 
         const aiResp = await generateWithFreeTextModel(
